@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "starscan"
+version = "0.1.0"
+description = "Authorised threat-surface scanner: orchestration and advisory layer (Phase 0/1/2)"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "sqlalchemy>=2.0.30",
+    "alembic>=1.13",
+    "psycopg[binary]>=3.2",
+    "redis>=5.0",
+    "rq>=2.0",
+    "jinja2>=3.1",
+    "pydantic-settings>=2.4",
+    "python-multipart>=0.0.9",
+    "httpx>=0.27",
+    "dnspython>=2.6",
+]
+
+[project.optional-dependencies]
+# pgserver bundles a PostgreSQL 16 binary, for CI hosts without Docker.
+dev = ["pytest>=8.2", "pgserver>=0.1.4"]
+
+[project.scripts]
+starscan-worker = "app.worker:main"
+
+[tool.setuptools.packages.find]
+include = ["app*"]
+
+[tool.setuptools.package-data]
+app = ["templates/*.html"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+filterwarnings = ["ignore::DeprecationWarning"]

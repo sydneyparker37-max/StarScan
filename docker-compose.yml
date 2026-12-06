@@ -1,0 +1,89 @@
+name: starscan
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: starscan
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-starscan}
+      POSTGRES_DB: starscan
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U starscan -d starscan"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    # Not published: only the app and worker need the database.
+    networks: [internal]
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks: [internal]
+
+  migrate:
+    build: .
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://starscan:${POSTGRES_PASSWORD:-starscan}@db:5432/starscan
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+    networks: [internal]
+
+  app:
+    build: .
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://starscan:${POSTGRES_PASSWORD:-starscan}@db:5432/starscan
+      REDIS_URL: redis://redis:6379/0
+      OPERATOR_API_TOKEN: ${OPERATOR_API_TOKEN:?set OPERATOR_API_TOKEN in .env}
+      EXECUTION_MODE: redis
+      NMAP_BINARY: ${NMAP_BINARY:-nmap}
+      TESTSSL_BINARY: ${TESTSSL_BINARY:-testssl.sh}
+      SCANNER_TIMEOUT_SECONDS: ${SCANNER_TIMEOUT_SECONDS:-900}
+    ports:
+      - "${APP_PORT:-8000}:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/healthz').read()"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    networks: [internal]
+
+  worker:
+    build: .
+    command: ["python", "-m", "app.worker"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://starscan:${POSTGRES_PASSWORD:-starscan}@db:5432/starscan
+      REDIS_URL: redis://redis:6379/0
+      OPERATOR_API_TOKEN: ${OPERATOR_API_TOKEN:?set OPERATOR_API_TOKEN in .env}
+      EXECUTION_MODE: redis
+      NMAP_BINARY: ${NMAP_BINARY:-nmap}
+      TESTSSL_BINARY: ${TESTSSL_BINARY:-testssl.sh}
+      SCANNER_TIMEOUT_SECONDS: ${SCANNER_TIMEOUT_SECONDS:-900}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    networks: [internal]
+
+volumes:
+  pgdata:
+
+networks:
+  internal:
+    driver: bridge
