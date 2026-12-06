@@ -17,7 +17,7 @@ jobs:
       - name: Apply
         run: |
           set -euo pipefail
-          cat .payload/part-* | tr -d '\n' | base64 -d | xz -d > /tmp/starscan.patch
+          cat .payload/part-* | grep -v '^# starscan-chunk' | tr -d '\n' | base64 -d | xz -d > /tmp/starscan.patch
           git apply --verbose /tmp/starscan.patch
           rm -rf .payload
           rm -f .github/workflows/apply-payload.yml
