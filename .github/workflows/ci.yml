@@ -1,0 +1,59 @@
+name: CI
+
+# Nothing ran the suite automatically before this file existed: every change was
+# verified by hand, on whichever machine happened to run it.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: pytest (PostgreSQL 16)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install the package and its dev extras
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e '.[dev]'
+
+      # The schema uses JSONB, arrays, advisory locks and triggers, so the suite
+      # needs a real PostgreSQL. pgserver bundles one (the `dev` extra), which
+      # keeps the job off Docker and off a service container.
+      - name: Start PostgreSQL 16 on a unix socket
+        run: |
+          python - <<'PY' >> "$GITHUB_ENV"
+          import pathlib
+
+          import pgserver
+
+          server = pgserver.get_server(
+              str(pathlib.Path(".pgdata").resolve()), cleanup_mode=None
+          )
+          try:
+              server.psql("CREATE DATABASE starscan_test")
+          except Exception:
+              pass  # the cluster already had it
+
+          uri = server.get_uri(database="starscan_test")
+          print("TEST_DATABASE_URL=" + uri.replace("postgresql://", "postgresql+psycopg://", 1))
+          PY
+
+      - name: Run the suite
+        run: pytest -q
