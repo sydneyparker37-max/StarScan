@@ -22,9 +22,8 @@ jobs:
         run: |
           set -euo pipefail
           cat .payload/part-* | sed -E 's/# starscan-chunk [0-9]+//g' | tr -d '\n' | base64 -d | xz -d > /tmp/starscan.patch
-          git apply --verbose /tmp/starscan.patch
+          git apply --exclude='.github/workflows/ci.yml' --verbose /tmp/starscan.patch
           rm -rf .payload
-          rm -f .github/workflows/ci.yml
           git config user.name "StarScan CI"
           git config user.email "actions@users.noreply.github.com"
           git add -A
