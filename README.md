@@ -173,6 +173,12 @@ curl -sX POST localhost:8000/api/engagements/<id>/runs -H "X-Operator-Token: $TO
 Out of scope → `403` with a stable code, no run and no jobs created, and a
 `scope_violation_blocked` row in the audit log.
 
+A run's report (`/api/runs/<id>` and `/runs/<id>`) lists what *that run*
+observed, tagged `new` or `persisting` against the previous run of the same
+engagement, and a separate `fixed` list for findings the previous run saw and
+this one did not. `fixed` here means "not observed": the finding keeps its own
+status until the remediation is verified.
+
 ### 5. Findings, audit, kill switch
 
 ```bash

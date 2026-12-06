@@ -29,6 +29,7 @@ from app.enums import (
     TargetState,
 )
 from app.models import Asset, Engagement, EngagementTarget, Finding, ScanJob, ScanRun, Target
+from app.pipeline import run_findings
 from app.scope import ScopeViolation, load_scope
 from app.services import (
     NotFound,
@@ -520,12 +521,22 @@ def get_run(run_id: uuid.UUID, session: SessionDep) -> dict:
     if run is None:
         raise HTTPException(404, detail={"code": "NOT_FOUND", "message": "Run not found"})
     jobs = session.execute(select(ScanJob).where(ScanJob.run_id == run.id)).scalars().all()
-    findings = session.execute(
-        select(Finding, Asset).join(Asset, Asset.id == Finding.asset_id).where(Finding.run_id == run.id)
-    ).all()
+    result = run_findings(session, run)
+    findings = []
+    for row in result.observed:
+        payload = finding_dict(row.finding, row.asset)
+        payload["delta"] = row.delta
+        findings.append(payload)
     return {
         "run": run_dict(run, jobs),
-        "findings": [finding_dict(f, a) for f, a in findings],
+        "findings": findings,
+        "fixed": [finding_dict(row.finding, row.asset) for row in result.fixed],
+        "delta": {
+            **result.counts,
+            "baseline_run_id": (
+                str(result.baseline_run_id) if result.baseline_run_id else None
+            ),
+        },
     }
 
 

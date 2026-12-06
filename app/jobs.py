@@ -21,7 +21,7 @@ from app.config import get_settings
 from app.db import session_scope
 from app.enums import JobState, RunState
 from app.killswitch import read_kill_switch
-from app.models import Finding, ScanJob, ScanRun
+from app.models import Finding, FindingObservation, ScanJob, ScanRun
 from app.normalise import normalise, normalise_host
 from app.pipeline import merge_finding, upsert_asset
 from app.scanners import get_scanner
@@ -362,8 +362,14 @@ def execute_pending_jobs_for_run(session: Session, run_id: uuid.UUID) -> int:
 
 
 def findings_for_run(session: Session, run_id: uuid.UUID) -> list[Finding]:
+    """Findings this run observed, not only the ones it discovered first."""
+
     return (
-        session.execute(select(Finding).where(Finding.run_id == run_id))
+        session.execute(
+            select(Finding)
+            .join(FindingObservation, FindingObservation.finding_id == Finding.id)
+            .where(FindingObservation.run_id == run_id)
+        )
         .scalars()
         .all()
     )

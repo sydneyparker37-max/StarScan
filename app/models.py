@@ -332,6 +332,34 @@ class Finding(Base):
     )
 
 
+class FindingObservation(Base):
+    """What one run actually saw.
+
+    ``findings.run_id`` records first discovery only, so a finding that persists
+    would vanish from later run reports. Each sighting is stored here, one row
+    per (finding, run), which is what makes a per-run delta possible.
+    """
+
+    __tablename__ = "finding_observations"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    finding_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("findings.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    run_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("scan_runs.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    observed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "finding_id", "run_id", name="uq_finding_observations_finding_run"
+        ),
+    )
+
+
 class AuditLog(Base):
     """Append-only, hash-chained. UPDATE and DELETE are rejected by trigger."""
 

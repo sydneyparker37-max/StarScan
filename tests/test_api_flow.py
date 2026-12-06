@@ -414,6 +414,43 @@ def test_run_produces_a_finding_and_the_report_renders_it(
     assert "Chain intact" in audit_page.text
 
 
+def test_a_second_run_reports_the_earlier_finding_as_persisting(
+    verifying_client, auth, session, queue
+):
+    target_id = create_verified_target(verifying_client, auth)
+    engagement_id = create_engagement(verifying_client, auth, [target_id])
+    verifying_client.post(f"/api/engagements/{engagement_id}/activate", headers=auth)
+
+    first = verifying_client.post(
+        f"/api/engagements/{engagement_id}/runs", json={"profile": "discovery"}, headers=auth
+    ).json()["run"]["id"]
+    run_jobs_for(session, first)
+    finding = session.execute(select(Finding)).scalars().one()
+
+    second = verifying_client.post(
+        f"/api/engagements/{engagement_id}/runs", json={"profile": "discovery"}, headers=auth
+    ).json()["run"]["id"]
+    run_jobs_for(session, second)
+
+    session.refresh(finding)
+    assert str(finding.run_id) == first
+
+    payload = verifying_client.get(f"/api/runs/{second}").json()
+    assert payload["delta"] == {
+        "new": 0,
+        "persisting": 1,
+        "fixed": 0,
+        "baseline_run_id": first,
+    }
+    assert [row["delta"] for row in payload["findings"]] == ["persisting"]
+    assert payload["fixed"] == []
+
+    page = verifying_client.get(f"/runs/{second}")
+    assert page.status_code == 200
+    assert "persisting" in page.text
+    assert "No longer seen" in page.text
+
+
 def test_finding_status_change_is_audited(verifying_client, auth, session, queue):
     target_id = create_verified_target(verifying_client, auth)
     engagement_id = create_engagement(verifying_client, auth, [target_id])

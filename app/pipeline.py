@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import uuid
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal
 
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
 from app.enums import SEVERITY_ORDER, Confidence, FindingStatus, Severity
-from app.models import Asset, Finding
+from app.models import Asset, Finding, FindingObservation, ScanRun
 from app.normalise import NormalisedFinding
 
 
@@ -57,6 +59,34 @@ def upsert_asset(
     else:
         asset.last_seen = moment
     return asset
+
+
+def record_observation(
+    session: Session,
+    *,
+    finding: Finding,
+    run_id: uuid.UUID | None,
+    now: datetime | None = None,
+) -> None:
+    """Remember that ``finding`` was seen in ``run_id``.
+
+    Two jobs in one run can describe the same issue (nmap and testssl both see
+    an open port), so the insert is idempotent rather than an error: the first
+    sighting in a run wins.
+    """
+
+    if run_id is None:
+        return
+    session.execute(
+        pg_insert(FindingObservation)
+        .values(
+            id=uuid.uuid4(),
+            finding_id=finding.id,
+            run_id=run_id,
+            observed_at=now or datetime.now(timezone.utc),
+        )
+        .on_conflict_do_nothing(index_elements=["finding_id", "run_id"])
+    )
 
 
 def merge_finding(
@@ -108,6 +138,8 @@ def merge_finding(
         raw["last_payload"] = normalised.raw
         existing.raw = raw
 
+        record_observation(session, finding=existing, run_id=run_id, now=moment)
+
         reopened = existing.status == FindingStatus.FIXED
         if reopened:
             existing.status = FindingStatus.OPEN
@@ -144,4 +176,109 @@ def merge_finding(
     )
     session.add(finding)
     session.flush()
+    record_observation(session, finding=finding, run_id=run_id, now=moment)
     return finding, False
+
+
+@dataclass(frozen=True)
+class RunFinding:
+    """A finding as one run saw it, with its position in that run's delta."""
+
+    finding: Finding
+    asset: Asset
+    delta: str  # "new" | "persisting" | "fixed"
+
+
+@dataclass(frozen=True)
+class RunFindings:
+    observed: list[RunFinding]
+    fixed: list[RunFinding]
+    baseline_run_id: uuid.UUID | None
+
+    @property
+    def counts(self) -> dict[str, int]:
+        return {
+            "new": sum(1 for row in self.observed if row.delta == "new"),
+            "persisting": sum(1 for row in self.observed if row.delta == "persisting"),
+            "fixed": len(self.fixed),
+        }
+
+
+def previous_run(session: Session, run: ScanRun) -> ScanRun | None:
+    """The run this one is compared against: the latest earlier run of the same
+    engagement. Ordering is (created_at, id) so two runs created in the same
+    microsecond still compare deterministically."""
+
+    return session.execute(
+        select(ScanRun)
+        .where(
+            ScanRun.engagement_id == run.engagement_id,
+            ScanRun.id != run.id,
+            or_(
+                ScanRun.created_at < run.created_at,
+                and_(
+                    ScanRun.created_at == run.created_at,
+                    ScanRun.id < run.id,
+                ),
+            ),
+        )
+        .order_by(ScanRun.created_at.desc(), ScanRun.id.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+
+
+def run_findings(session: Session, run: ScanRun) -> RunFindings:
+    """Everything this run observed, tagged new or persisting, plus what the
+    previous run saw and this one did not.
+
+    "Fixed" here means "not observed in this run": a scanner is not proof of a
+    fix, so the finding keeps its own status until remediation is verified.
+    """
+
+    observed_rows = session.execute(
+        select(Finding, Asset)
+        .join(Asset, Asset.id == Finding.asset_id)
+        .join(FindingObservation, FindingObservation.finding_id == Finding.id)
+        .where(FindingObservation.run_id == run.id)
+        .order_by(Finding.last_seen.desc(), Finding.id)
+    ).all()
+
+    baseline = previous_run(session, run)
+    baseline_ids: set[uuid.UUID] = set()
+    if baseline is not None:
+        baseline_ids = set(
+            session.execute(
+                select(FindingObservation.finding_id).where(
+                    FindingObservation.run_id == baseline.id
+                )
+            ).scalars()
+        )
+
+    observed_ids = {finding.id for finding, _ in observed_rows}
+    observed = [
+        RunFinding(
+            finding=finding,
+            asset=asset,
+            delta="persisting" if finding.id in baseline_ids else "new",
+        )
+        for finding, asset in observed_rows
+    ]
+
+    fixed: list[RunFinding] = []
+    missing = baseline_ids - observed_ids
+    if missing:
+        fixed = [
+            RunFinding(finding=finding, asset=asset, delta="fixed")
+            for finding, asset in session.execute(
+                select(Finding, Asset)
+                .join(Asset, Asset.id == Finding.asset_id)
+                .where(Finding.id.in_(missing))
+                .order_by(Finding.last_seen.desc(), Finding.id)
+            ).all()
+        ]
+
+    return RunFindings(
+        observed=observed,
+        fixed=fixed,
+        baseline_run_id=baseline.id if baseline is not None else None,
+    )

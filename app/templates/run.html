@@ -48,24 +48,51 @@
 </div>
 
 <h2>Findings from this run</h2>
+<p class="lede">
+  {{ delta.new }} new · {{ delta.persisting }} still present · {{ delta.fixed }} no longer seen
+  {% if baseline_run_id %}compared with the previous run{% else %}first run for this engagement, so every observation counts as new{% endif %}
+</p>
 <div class="card">
   {% if findings %}
   <table>
-    <thead><tr><th>Severity</th><th>Title</th><th>Asset</th><th>Confidence</th><th>Remediation</th></tr></thead>
+    <thead><tr><th>Severity</th><th>Title</th><th>Asset</th><th>Change</th><th>Confidence</th><th>Remediation</th></tr></thead>
     <tbody>
-      {% for finding, asset in findings %}
+      {% for row in findings %}
       <tr>
-        <td><span class="pill sev-{{ finding.severity_effective.value }}">{{ finding.severity_effective.value }}</span></td>
-        <td><a href="/findings/{{ finding.id }}">{{ finding.title }}</a></td>
-        <td class="mono">{{ asset.host }}{% if asset.port %}:{{ asset.port }}{% endif %}</td>
-        <td class="mono">{{ finding.confidence.value }}</td>
-        <td>{{ finding.remediation.get("summary", "—") }}</td>
+        <td><span class="pill sev-{{ row.finding.severity_effective.value }}">{{ row.finding.severity_effective.value }}</span></td>
+        <td><a href="/findings/{{ row.finding.id }}">{{ row.finding.title }}</a></td>
+        <td class="mono">{{ row.asset.host }}{% if row.asset.port %}:{{ row.asset.port }}{% endif %}</td>
+        <td><span class="state {{ 'state-warn' if row.delta == 'new' else 'state-ok' }}">{{ row.delta }}</span></td>
+        <td class="mono">{{ row.finding.confidence.value }}</td>
+        <td>{{ row.finding.remediation.get("summary", "—") }}</td>
       </tr>
       {% endfor %}
     </tbody>
   </table>
   {% else %}
-    <div class="empty">No findings stored for this run.</div>
+    <div class="empty">No findings observed in this run.</div>
+  {% endif %}
+</div>
+
+<h2>No longer seen</h2>
+<div class="card">
+  {% if fixed %}
+  <table>
+    <thead><tr><th>Severity</th><th>Title</th><th>Asset</th><th>Open status</th></tr></thead>
+    <tbody>
+      {% for row in fixed %}
+      <tr>
+        <td><span class="pill sev-{{ row.finding.severity_effective.value }}">{{ row.finding.severity_effective.value }}</span></td>
+        <td><a href="/findings/{{ row.finding.id }}">{{ row.finding.title }}</a></td>
+        <td class="mono">{{ row.asset.host }}{% if row.asset.port %}:{{ row.asset.port }}{% endif %}</td>
+        <td class="mono">{{ row.finding.status.value }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <p class="lede">Observed by the previous run and not by this one. A scanner finding nothing is not proof of a fix: verify the remediation before closing these.</p>
+  {% else %}
+    <div class="empty">Nothing from the previous run is missing here.</div>
   {% endif %}
 </div>
 {% endblock %}

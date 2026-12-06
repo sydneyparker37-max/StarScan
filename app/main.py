@@ -22,6 +22,7 @@ from app.deps import get_session
 from app.enums import SEVERITY_ORDER, Severity
 from app.killswitch import read_kill_switch
 from app.models import Asset, AuditLog, Engagement, EngagementTarget, Finding, ScanJob, ScanRun, Target
+from app.pipeline import run_findings
 from app.scope import load_scope
 from app.templating import templates
 
@@ -139,9 +140,7 @@ def run_page(run_id: uuid.UUID, request: Request, session=Depends(get_session)):
     jobs = session.execute(
         select(ScanJob).where(ScanJob.run_id == run.id).order_by(ScanJob.enqueued_at)
     ).scalars().all()
-    rows = session.execute(
-        select(Finding, Asset).join(Asset, Asset.id == Finding.asset_id).where(Finding.run_id == run.id)
-    ).all()
+    result = run_findings(session, run)
     engagement = session.get(Engagement, run.engagement_id)
     # Coverage, stated plainly: an unqualified "nothing found" is a liability.
     coverage = {
@@ -154,7 +153,16 @@ def run_page(run_id: uuid.UUID, request: Request, session=Depends(get_session)):
     return templates.TemplateResponse(
         request,
         "run.html",
-        {"run": run, "jobs": jobs, "findings": rows, "engagement": engagement, "coverage": coverage},
+        {
+            "run": run,
+            "jobs": jobs,
+            "findings": result.observed,
+            "fixed": result.fixed,
+            "delta": result.counts,
+            "baseline_run_id": result.baseline_run_id,
+            "engagement": engagement,
+            "coverage": coverage,
+        },
     )
 
 
