@@ -24,9 +24,5 @@ jobs:
           git config user.name "StarScan CI"
           git config user.email "actions@users.noreply.github.com"
           git add -A
-          git commit -m "Interruptible kill switch, queue reconciliation and CI
-
-Engaging the kill switch now stops a scan that is already running, jobs the
-queue no longer owns are closed out instead of staying running for ever, and
-the suite runs automatically against PostgreSQL 16."
+          git commit -m "Interruptible kill switch, queue reconciliation and CI" -m "Engaging the kill switch stops a running scan; jobs the queue no longer owns are closed out; the suite runs in GitHub Actions against PostgreSQL 16."
           git push
