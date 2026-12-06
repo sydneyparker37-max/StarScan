@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block title %}{{ run.engagement.name }} run{% endblock %}
+{% block content %}
+<div class="crumbs"><a href="/">Overview</a> / <a href="/engagements/{{ engagement.id }}">{{ engagement.name }}</a> / run</div>
+<h1>Run <span class="mono">{{ run.id | string | truncate(13, True, "…") }}</span></h1>
+<p class="lede">
+  Profile <span class="mono">{{ run.profile.value }}</span> ·
+  state <span class="state {{ 'state-ok' if run.state.value == 'complete' else 'state-bad' if run.state.value in ['blocked','failed'] else 'state-warn' }}">{{ run.state.value }}</span> ·
+  requested by <span class="mono">{{ run.requested_by }}</span>
+</p>
+
+{% if run.state.value == 'blocked' %}
+  <div class="note bad">
+    <strong>Refused by the scope gate.</strong> {{ run.error }} Nothing was sent to the target.
+  </div>
+{% elif run.state.value in ['partial', 'failed'] %}
+  <div class="note warn">
+    <strong>Incomplete run.</strong> {{ run.error }} Coverage is reported per scanner below: treat the absence of a finding as "not tested", not as "clean".
+  </div>
+{% endif %}
+
+<h2>Coverage</h2>
+<div class="grid cols-4">
+  <div class="card stat"><span class="n">{{ coverage.jobs }}</span><span class="k">jobs</span></div>
+  <div class="card stat"><span class="n state-ok">{{ coverage.succeeded }}</span><span class="k">succeeded</span></div>
+  <div class="card stat"><span class="n state-bad">{{ coverage.failed }}</span><span class="k">failed</span></div>
+  <div class="card stat"><span class="n state-warn">{{ coverage.blocked }}</span><span class="k">blocked</span></div>
+</div>
+
+<h2>Jobs</h2>
+<div class="card">
+  <table>
+    <thead><tr><th>Scanner</th><th>Host</th><th>Port</th><th>State</th><th>Started</th><th>Finished</th><th>Error</th></tr></thead>
+    <tbody>
+      {% for job in jobs %}
+      <tr>
+        <td class="mono">{{ job.scanner }}</td>
+        <td class="mono">{{ job.host }}</td>
+        <td class="mono">{{ job.port if job.port else "—" }}</td>
+        <td><span class="state {{ 'state-ok' if job.state.value == 'succeeded' else 'state-bad' if job.state.value in ['failed','blocked'] else 'state-warn' }}">{{ job.state.value }}</span></td>
+        <td class="mono">{{ job.started_at | dt }}</td>
+        <td class="mono">{{ job.finished_at | dt }}</td>
+        <td class="mono">{{ job.error or "" }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<h2>Findings from this run</h2>
+<div class="card">
+  {% if findings %}
+  <table>
+    <thead><tr><th>Severity</th><th>Title</th><th>Asset</th><th>Confidence</th><th>Remediation</th></tr></thead>
+    <tbody>
+      {% for finding, asset in findings %}
+      <tr>
+        <td><span class="pill sev-{{ finding.severity_effective.value }}">{{ finding.severity_effective.value }}</span></td>
+        <td><a href="/findings/{{ finding.id }}">{{ finding.title }}</a></td>
+        <td class="mono">{{ asset.host }}{% if asset.port %}:{{ asset.port }}{% endif %}</td>
+        <td class="mono">{{ finding.confidence.value }}</td>
+        <td>{{ finding.remediation.get("summary", "—") }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+    <div class="empty">No findings stored for this run.</div>
+  {% endif %}
+</div>
+{% endblock %}

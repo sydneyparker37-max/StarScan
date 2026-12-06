@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}Audit log{% endblock %}
+{% block content %}
+<h1>Audit log</h1>
+<p class="lede">Append-only, hash-chained. Updates and deletes are rejected by database triggers.</p>
+
+{% if chain.ok %}
+  <div class="note"><strong>Chain intact.</strong> {{ chain.rows_checked }} entries verified end to end.</div>
+{% else %}
+  <div class="note bad"><strong>Chain broken at entry {{ chain.first_bad_id }}.</strong> {{ chain.reason }} Treat everything after that point as unreliable.</div>
+{% endif %}
+
+<div class="card">
+  {% if entries %}
+  <table>
+    <thead><tr><th>#</th><th>When</th><th>Actor</th><th>Action</th><th>Object</th><th>Detail</th><th>Hash</th></tr></thead>
+    <tbody>
+      {% for e in entries %}
+      <tr>
+        <td class="mono">{{ e.id }}</td>
+        <td class="mono">{{ e.created_at | dt }}</td>
+        <td class="mono">{{ e.actor }}</td>
+        <td class="mono">{{ e.action }}</td>
+        <td class="mono">{{ e.object_type }}{% if e.object_id %} · {{ e.object_id | truncate(13, True, "…") }}{% endif %}</td>
+        <td class="mono">{{ e.detail | tojson }}</td>
+        <td class="mono">{{ e.hash[:12] }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+    <div class="empty">No audit entries yet.</div>
+  {% endif %}
+</div>
+{% endblock %}

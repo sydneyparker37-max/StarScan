@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% block title %}{{ finding.title }}{% endblock %}
+{% block content %}
+<div class="crumbs"><a href="/">Overview</a> / finding</div>
+<h1>{{ finding.title }}</h1>
+<p class="lede">
+  <span class="pill sev-{{ finding.severity_effective.value }}">{{ finding.severity_effective.value }}</span>
+  <span class="mono">{{ finding.category.value }}</span> ·
+  <span class="mono">{{ finding.confidence.value }}</span> confidence ·
+  status <span class="mono">{{ finding.status.value }}</span>
+</p>
+
+<div class="grid cols-2">
+  <div class="card">
+    <h3>Where</h3>
+    <div class="kv">
+      <div class="k">Asset</div><div class="mono">{{ asset.host if asset else "—" }}{% if asset and asset.port %}:{{ asset.port }}{% endif %}</div>
+      <div class="k">Service</div><div class="mono">{{ finding.service or "—" }}</div>
+      <div class="k">Locator</div><div class="mono">{{ finding.locator or "—" }}</div>
+      <div class="k">Fingerprint</div><div class="mono">{{ finding.fingerprint }}</div>
+      <div class="k">First seen</div><div class="mono">{{ finding.first_seen | dt }}</div>
+      <div class="k">Last seen</div><div class="mono">{{ finding.last_seen | dt }}</div>
+    </div>
+  </div>
+  <div class="card">
+    <h3>Identifiers</h3>
+    <div class="kv">
+      <div class="k">CVE</div><div class="mono">{{ finding.cve_ids | join(", ") if finding.cve_ids else "—" }}</div>
+      <div class="k">CWE</div><div class="mono">{{ finding.cwe_ids | join(", ") if finding.cwe_ids else "—" }}</div>
+      <div class="k">CVSS</div><div class="mono">{{ finding.cvss_score if finding.cvss_score is not none else "—" }}{% if finding.cvss_v3_vector %} · {{ finding.cvss_v3_vector }}{% endif %}</div>
+      <div class="k">KEV / EPSS</div><div class="mono">{{ "known exploited" if finding.kev else "not in KEV" }} · {{ finding.epss if finding.epss is not none else "—" }}</div>
+      <div class="k">Scanner</div><div class="mono">{{ finding.source_scanner }}{% if finding.source_ref %} · {{ finding.source_ref }}{% endif %}</div>
+      <div class="k">Also reported by</div><div class="mono">{{ finding.raw.get("sources", []) | reject("equalto", finding.source_scanner) | join(", ") or "—" }}</div>
+    </div>
+  </div>
+</div>
+
+<h2>Remediation</h2>
+<div class="card">
+  {% set rem = finding.remediation %}
+  <p><strong>{{ rem.get("summary", "No advisory available for this finding.") }}</strong></p>
+  {% if rem.get("steps") %}
+    <ol class="list">
+      {% for step in rem.get("steps") %}<li><code>{{ step }}</code></li>{% endfor %}
+    </ol>
+  {% endif %}
+  {% if rem.get("verification") %}
+    <div class="note"><strong>How to prove it is fixed:</strong> {{ rem.get("verification") }}</div>
+  {% endif %}
+  <div class="kv">
+    <div class="k">Patch available</div><div class="mono">{{ "yes" if rem.get("patch_available") else "no" }}</div>
+    <div class="k">Effort</div><div class="mono">{{ rem.get("effort", "—") }}</div>
+    <div class="k">Risk of change</div><div class="mono">{{ rem.get("risk_of_change", "—") }}</div>
+  </div>
+  {% if rem.get("config_diff") %}
+    <h3>Suggested config</h3>
+    <pre>{{ rem.get("config_diff") }}</pre>
+  {% endif %}
+  {% if rem.get("references") %}
+    <h3>References</h3>
+    <ul class="list">
+      {% for ref in rem.get("references") %}<li><a href="{{ ref }}" rel="noreferrer noopener">{{ ref }}</a></li>{% endfor %}
+    </ul>
+  {% endif %}
+</div>
+
+<h2>Evidence</h2>
+<pre>{{ finding.evidence | tojson(indent=2) }}</pre>
+
+<h2>Raw scanner output</h2>
+<pre>{{ finding.raw | tojson(indent=2) }}</pre>
+{% endblock %}
