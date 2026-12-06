@@ -1,0 +1,118 @@
+{% extends "base.html" %}
+{% block title %}StarScan — overview{% endblock %}
+{% block content %}
+<h1>Threat surface overview</h1>
+<p class="lede">Phase 0/1 skeleton: targets, authorisation, scope gate, job pipeline and audit trail. No scanner is wired up yet.</p>
+
+{% if kill_switch.engaged %}
+  <div class="note bad">
+    <strong>Kill switch engaged.</strong> All queued and running scans are stopped.
+    {% if kill_switch.reason %}({{ kill_switch.reason }}){% endif %}
+  </div>
+{% endif %}
+{% if not writes_enabled %}
+  <div class="note warn">
+    <strong>Write endpoints are disabled.</strong> Set <code>OPERATOR_API_TOKEN</code> in the environment to create targets and engagements.
+  </div>
+{% endif %}
+
+<div class="grid cols-4">
+  {% for sev in ["critical", "high", "medium", "low"] %}
+    <div class="card stat">
+      <span class="n">{{ by_severity[sev] if by_severity[sev] is defined else 0 }}</span>
+      <span class="k"><span class="pill sev-{{ sev }}">{{ sev }}</span></span>
+    </div>
+  {% endfor %}
+</div>
+
+<h2>Engagements</h2>
+<div class="card">
+  {% if engagements %}
+  <table>
+    <thead><tr><th>Name</th><th>State</th><th>Profiles</th><th>Window</th><th>Authoriser</th><th>Created</th></tr></thead>
+    <tbody>
+      {% for e in engagements %}
+      <tr>
+        <td><a href="/engagements/{{ e.id }}">{{ e.name }}</a></td>
+        <td><span class="state {{ 'state-ok' if e.state.value == 'active' else 'state-warn' if e.state.value in ['draft','suspended'] else '' }}">{{ e.state.value }}</span></td>
+        <td class="mono">{{ e.allowed_profiles | join(", ") }}</td>
+        <td class="mono">{{ e.not_before | dt("%Y-%m-%d") }} → {{ e.not_after | dt("%Y-%m-%d") }}</td>
+        <td>{{ e.authoriser_name or "—" }}</td>
+        <td class="mono">{{ e.created_at | dt }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+    <div class="empty">No engagements yet. Create a verified target, then an engagement.</div>
+  {% endif %}
+</div>
+
+<h2>Recent runs</h2>
+<div class="card">
+  {% if runs %}
+  <table>
+    <thead><tr><th>Run</th><th>Profile</th><th>State</th><th>Started</th><th>Finished</th><th>Note</th></tr></thead>
+    <tbody>
+      {% for r in runs %}
+      <tr>
+        <td class="mono"><a href="/runs/{{ r.id }}">{{ r.id | string | truncate(13, True, "…") }}</a></td>
+        <td class="mono">{{ r.profile.value }}</td>
+        <td><span class="state {{ 'state-ok' if r.state.value == 'complete' else 'state-bad' if r.state.value in ['blocked','failed'] else 'state-warn' }}">{{ r.state.value }}</span></td>
+        <td class="mono">{{ r.started_at | dt }}</td>
+        <td class="mono">{{ r.finished_at | dt }}</td>
+        <td class="mono">{{ (r.error or "") | truncate(70) }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+    <div class="empty">No runs yet.</div>
+  {% endif %}
+</div>
+
+<h2>Fix-first findings</h2>
+<div class="card">
+  {% if findings %}
+  <table>
+    <thead><tr><th>Severity</th><th>Finding</th><th>Asset</th><th>Category</th><th>Confidence</th><th>Last seen</th></tr></thead>
+    <tbody>
+      {% for finding, asset in findings %}
+      <tr>
+        <td><span class="pill sev-{{ finding.severity_effective.value }}">{{ finding.severity_effective.value }}</span></td>
+        <td><a href="/findings/{{ finding.id }}">{{ finding.title }}</a></td>
+        <td class="mono">{{ asset.host }}{% if asset.port %}:{{ asset.port }}{% endif %}</td>
+        <td class="mono">{{ finding.category.value }}</td>
+        <td class="mono">{{ finding.confidence.value }}</td>
+        <td class="mono">{{ finding.last_seen | dt }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+    <div class="empty">No findings stored yet.</div>
+  {% endif %}
+</div>
+
+<h2>Targets</h2>
+<div class="card">
+  {% if targets %}
+  <table>
+    <thead><tr><th>Host</th><th>Kind</th><th>State</th><th>Method</th><th>Verification expires</th></tr></thead>
+    <tbody>
+      {% for t in targets %}
+      <tr>
+        <td class="mono">{{ t.host }}</td>
+        <td class="mono">{{ t.kind.value }}</td>
+        <td><span class="state {{ 'state-ok' if t.state.value == 'verified' else 'state-warn' if t.state.value == 'pending_verification' else 'state-bad' }}">{{ t.state.value }}</span></td>
+        <td class="mono">{{ t.verification_method.value if t.verification_method else "—" }}</td>
+        <td class="mono">{{ t.verification_expires_at | dt("%Y-%m-%d") }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+    <div class="empty">No targets yet.</div>
+  {% endif %}
+</div>
+{% endblock %}

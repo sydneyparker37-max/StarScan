@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}StarScan{% endblock %}</title>
+  <style>
+    :root {
+      --bg: #0f1417;
+      --panel: #161d21;
+      --panel-2: #1c252a;
+      --line: #263238;
+      --ink: #e6edf0;
+      --muted: #8b9aa3;
+      --accent: #6ac4a0;
+      --critical: #e5484d;
+      --high: #f76b15;
+      --medium: #e2b007;
+      --low: #4c9be8;
+      --info: #8b9aa3;
+      --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    header.top {
+      display: flex; align-items: baseline; gap: 18px; flex-wrap: wrap;
+      padding: 18px 28px; border-bottom: 1px solid var(--line); background: #12191c;
+    }
+    header.top .brand { font-weight: 650; letter-spacing: .2px; font-size: 17px; color: var(--ink); }
+    header.top .brand span { color: var(--accent); }
+    header.top nav { display: flex; gap: 16px; font-size: 14px; }
+    header.top .spacer { flex: 1; }
+    header.top .meta { color: var(--muted); font-size: 12.5px; font-family: var(--mono); }
+    main { max-width: 1180px; margin: 0 auto; padding: 26px 28px 60px; }
+    h1 { font-size: 23px; margin: 0 0 4px; font-weight: 620; }
+    h2 { font-size: 16px; margin: 30px 0 10px; font-weight: 600; letter-spacing: .2px; }
+    h3 { font-size: 14px; margin: 20px 0 8px; color: var(--muted); text-transform: uppercase; letter-spacing: .7px; }
+    p.lede { color: var(--muted); margin: 4px 0 18px; }
+    .crumbs { color: var(--muted); font-size: 13px; margin-bottom: 14px; }
+    .grid { display: grid; gap: 14px; }
+    .grid.cols-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .grid.cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    @media (max-width: 860px) { .grid.cols-4, .grid.cols-2 { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+      padding: 16px 18px;
+    }
+    .stat { display: flex; flex-direction: column; gap: 2px; }
+    .stat .n { font-size: 26px; font-weight: 620; font-variant-numeric: tabular-nums; }
+    .stat .k { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .8px; }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+    th { color: var(--muted); font-size: 11.5px; text-transform: uppercase; letter-spacing: .7px; font-weight: 600; }
+    tbody tr:hover { background: var(--panel-2); }
+    td.mono, .mono { font-family: var(--mono); font-size: 12.5px; }
+    .pill {
+      display: inline-block; padding: 1px 8px; border-radius: 99px; font-size: 11.5px;
+      font-weight: 600; letter-spacing: .3px; text-transform: uppercase; border: 1px solid transparent;
+    }
+    .sev-critical { color: #ffd9da; background: rgba(229,72,77,.18); border-color: rgba(229,72,77,.45); }
+    .sev-high { color: #ffe3d1; background: rgba(247,107,21,.16); border-color: rgba(247,107,21,.42); }
+    .sev-medium { color: #fff2c2; background: rgba(226,176,7,.15); border-color: rgba(226,176,7,.40); }
+    .sev-low { color: #d6e9fb; background: rgba(76,155,232,.15); border-color: rgba(76,155,232,.40); }
+    .sev-info { color: #cdd7dc; background: rgba(139,154,163,.15); border-color: rgba(139,154,163,.35); }
+    .state { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+    .state-ok { color: var(--accent); }
+    .state-bad { color: var(--critical); }
+    .state-warn { color: var(--medium); }
+    .empty { color: var(--muted); font-style: italic; padding: 14px 0; }
+    .note {
+      border-left: 3px solid var(--accent); background: rgba(106,196,160,.06);
+      padding: 10px 14px; border-radius: 0 8px 8px 0; color: #cfe3da; font-size: 14px; margin: 16px 0;
+    }
+    .note.warn { border-left-color: var(--medium); background: rgba(226,176,7,.07); color: #efe3bc; }
+    .note.bad { border-left-color: var(--critical); background: rgba(229,72,77,.07); color: #f3d3d4; }
+    .kv { display: grid; grid-template-columns: 190px 1fr; gap: 6px 18px; font-size: 14px; }
+    .kv .k { color: var(--muted); }
+    pre {
+      background: #0b1013; border: 1px solid var(--line); border-radius: 8px; padding: 14px;
+      overflow: auto; font-family: var(--mono); font-size: 12.5px; color: #cbd8de; margin: 0;
+    }
+    code { font-family: var(--mono); font-size: 12.5px; background: #0b1013; padding: 1px 5px; border-radius: 4px; }
+    .list { margin: 6px 0 0; padding-left: 20px; }
+    .list li { margin: 4px 0; }
+    .toolbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 14px 0; }
+    footer { color: var(--muted); font-size: 12.5px; border-top: 1px solid var(--line); padding: 16px 28px; text-align: center; }
+  </style>
+</head>
+<body>
+  <header class="top">
+    <div class="brand">Star<span>Scan</span></div>
+    <nav>
+      <a href="/">Overview</a>
+      <a href="/audit">Audit log</a>
+      <a href="/api/health">Health</a>
+    </nav>
+    <div class="spacer"></div>
+    <div class="meta">{{ app_version if app_version else "" }}{% if execution_mode %} · {{ execution_mode }}{% endif %}</div>
+  </header>
+  <main>
+    {% block content %}{% endblock %}
+  </main>
+  <footer>Authorised use only. Every scan requires a verified target and an active engagement.</footer>
+</body>
+</html>

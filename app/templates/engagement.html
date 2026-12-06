@@ -1,0 +1,98 @@
+{% extends "base.html" %}
+{% block title %}{{ engagement.name }}{% endblock %}
+{% block content %}
+<div class="crumbs"><a href="/">Overview</a> / engagement</div>
+<h1>{{ engagement.name }}</h1>
+<p class="lede">
+  state <span class="state {{ 'state-ok' if engagement.state.value == 'active' else 'state-warn' }}">{{ engagement.state.value }}</span> ·
+  authoriser <strong>{{ engagement.authoriser_name or "—" }}</strong>
+  {% if engagement.authorisation_ref %}(ref {{ engagement.authorisation_ref }}){% endif %}
+</p>
+
+{% if engagement.state.value != 'active' %}
+  <div class="note warn">Only an active engagement may scan. Anything else is refused by the scope gate.</div>
+{% endif %}
+
+<h2>Scope record</h2>
+<div class="grid cols-2">
+  <div class="card">
+    <div class="kv">
+      <div class="k">Profiles allowed</div><div class="mono">{{ engagement.allowed_profiles | join(", ") }}</div>
+      <div class="k">Authorised window</div><div class="mono">{{ engagement.not_before | dt }} → {{ engagement.not_after | dt }}</div>
+      <div class="k">Rate ceiling</div><div class="mono">{{ engagement.max_requests_per_second }} req/s</div>
+      <div class="k">Allowed ports</div><div class="mono">{{ engagement.allowed_ports | join(", ") if engagement.allowed_ports else "all" }}</div>
+    </div>
+  </div>
+  <div class="card">
+    <div class="kv">
+      <div class="k">Verified hosts</div><div class="mono">{{ scope.verified_hosts | sort | join(", ") or "none" }}</div>
+      <div class="k">Excluded hosts</div><div class="mono">{{ scope.excluded_hosts | sort | join(", ") or "none" }}</div>
+      <div class="k">Expired verifications</div><div class="mono">{{ scope.expired_hosts | sort | join(", ") or "none" }}</div>
+    </div>
+  </div>
+</div>
+
+<h2>Targets</h2>
+<div class="card">
+  <table>
+    <thead><tr><th>Host</th><th>Kind</th><th>State</th><th>Method</th><th>Expires</th><th>Reference</th></tr></thead>
+    <tbody>
+      {% for t in targets %}
+      <tr>
+        <td class="mono">{{ t.host }}</td>
+        <td class="mono">{{ t.kind.value }}</td>
+        <td><span class="state {{ 'state-ok' if t.state.value == 'verified' else 'state-bad' if t.state.value == 'verification_failed' else 'state-warn' }}">{{ t.state.value }}</span></td>
+        <td class="mono">{{ t.verification_method.value if t.verification_method else "—" }}</td>
+        <td class="mono">{{ t.verification_expires_at | dt("%Y-%m-%d") }}</td>
+        <td class="mono">{{ t.authorisation_ref or "—" }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<h2>Runs</h2>
+<div class="card">
+  {% if runs %}
+  <table>
+    <thead><tr><th>Run</th><th>Profile</th><th>State</th><th>Requested by</th><th>Created</th><th>Note</th></tr></thead>
+    <tbody>
+      {% for r in runs %}
+      <tr>
+        <td class="mono"><a href="/runs/{{ r.id }}">{{ r.id | string | truncate(13, True, "…") }}</a></td>
+        <td class="mono">{{ r.profile.value }}</td>
+        <td><span class="state {{ 'state-ok' if r.state.value == 'complete' else 'state-bad' if r.state.value in ['blocked','failed'] else 'state-warn' }}">{{ r.state.value }}</span></td>
+        <td class="mono">{{ r.requested_by }}</td>
+        <td class="mono">{{ r.created_at | dt }}</td>
+        <td class="mono">{{ (r.error or "") | truncate(60) }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+    <div class="empty">No runs for this engagement yet.</div>
+  {% endif %}
+</div>
+
+<h2>Findings</h2>
+<div class="card">
+  {% if findings %}
+  <table>
+    <thead><tr><th>Severity</th><th>Title</th><th>Asset</th><th>Status</th><th>Last seen</th></tr></thead>
+    <tbody>
+      {% for finding, asset in findings %}
+      <tr>
+        <td><span class="pill sev-{{ finding.severity_effective.value }}">{{ finding.severity_effective.value }}</span></td>
+        <td><a href="/findings/{{ finding.id }}">{{ finding.title }}</a></td>
+        <td class="mono">{{ asset.host }}{% if asset.port %}:{{ asset.port }}{% endif %}</td>
+        <td class="mono">{{ finding.status.value }}</td>
+        <td class="mono">{{ finding.last_seen | dt }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+    <div class="empty">No findings stored for this engagement.</div>
+  {% endif %}
+</div>
+{% endblock %}
