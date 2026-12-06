@@ -206,14 +206,21 @@ class RunFindings:
 
 def previous_run(session: Session, run: ScanRun) -> ScanRun | None:
     """The run this one is compared against: the latest earlier run of the same
-    engagement. Ordering is (created_at, id) so two runs created in the same
-    microsecond still compare deterministically."""
+    engagement *that recorded observations*.
 
+    A run that observed nothing - blocked by the gate, failed to enqueue, every
+    job crashed - cannot be a baseline: comparing against it would relabel every
+    finding that was already known as new. Ordering is (created_at, id) so two
+    runs created in the same microsecond still compare deterministically.
+    """
+
+    runs_with_observations = select(FindingObservation.run_id).distinct()
     return session.execute(
         select(ScanRun)
         .where(
             ScanRun.engagement_id == run.engagement_id,
             ScanRun.id != run.id,
+            ScanRun.id.in_(runs_with_observations),
             or_(
                 ScanRun.created_at < run.created_at,
                 and_(

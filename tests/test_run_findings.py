@@ -17,6 +17,7 @@ from app.enums import (
     Confidence,
     EngagementState,
     Profile,
+    RunState,
     Severity,
     TargetKind,
     TargetState,
@@ -167,6 +168,34 @@ def test_two_scanners_in_one_run_record_one_observation(session, run_pair):
     result = run_findings(session, first)
     assert len(result.observed) == 1
     assert finding.id == result.observed[0].finding.id
+
+
+def test_a_blocked_run_between_two_real_runs_is_not_the_baseline(session, run_pair):
+    engagement, first, second = run_pair
+    blocked = ScanRun(
+        engagement_id=engagement.id,
+        profile=Profile.TLS,
+        state=RunState.BLOCKED,
+        requested_by="operator",
+        error="SCOPE_VIOLATION: engagement not active",
+        created_at=first.created_at + timedelta(minutes=30),
+    )
+    session.add(blocked)
+    session.flush()
+
+    finding = observe(session, engagement, first)
+    observe(session, engagement, second)
+
+    assert session.execute(
+        select(FindingObservation).where(FindingObservation.run_id == blocked.id)
+    ).first() is None
+
+    result = run_findings(session, second)
+    assert result.baseline_run_id == first.id
+    assert [(row.finding.id, row.delta) for row in result.observed] == [
+        (finding.id, "persisting")
+    ]
+    assert result.counts == {"new": 0, "persisting": 1, "fixed": 0}
 
 
 def test_a_second_run_does_not_change_the_first_runs_report(session, run_pair):
