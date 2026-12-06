@@ -5,18 +5,22 @@ sixth one touches one file (design doc 2.1):
 
     available() -> bool
     preflight(asset, profile) -> Plan
-    run(plan) -> RawResult
+    run(plan, should_abort=None) -> RawResult
     parse(raw) -> list[RawFinding]
 
 The wrapper is responsible for calling the scope gate *before* it builds a
 command line. Phase 0/1 ships only a stub: the job pipeline, the gate and the
 queue are proved end to end without sending a packet anywhere.
+
+``should_abort`` carries the operator's stop signal into a tool that is already
+running (design doc 4.5). A scanner that ignores it still stops at the next job
+boundary; one that honours it stops within a second.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Sequence
+from typing import Callable, Sequence
 
 from app.enums import Category, Confidence, Profile, Severity
 
@@ -88,7 +92,9 @@ class Scanner:
     def preflight(self, asset: Asset, profile: Profile) -> Plan:
         raise NotImplementedError
 
-    def run(self, plan: Plan) -> RawResult:
+    def run(
+        self, plan: Plan, *, should_abort: Callable[[], bool] | None = None
+    ) -> RawResult:
         raise NotImplementedError
 
     def parse(self, raw: RawResult) -> list[RawFinding]:

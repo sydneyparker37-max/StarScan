@@ -28,6 +28,7 @@ import re
 import shutil
 import tempfile
 from dataclasses import replace
+from typing import Callable
 
 from app.config import get_settings
 from app.enums import Category, Confidence, Profile, Severity
@@ -186,7 +187,7 @@ class TestsslScanner(Scanner):
 
     # -- execution -------------------------------------------------------- #
 
-    def run(self, plan: Plan) -> RawResult:
+    def run(self, plan: Plan, *, should_abort: Callable[[], bool] | None = None) -> RawResult:
         settings = get_settings()
         if not self.available():
             raise ScannerUnavailable(
@@ -202,6 +203,7 @@ class TestsslScanner(Scanner):
                     argv,
                     timeout=float(settings.scanner_timeout_seconds),
                     max_output_bytes=getattr(settings, "scanner_max_output_bytes", 8_000_000),
+                    should_abort=should_abort,
                 )
             except ScannerTimeout as exc:
                 raise ScannerTimeout(f"testssl.sh: {exc}") from exc

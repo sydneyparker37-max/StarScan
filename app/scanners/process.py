@@ -16,15 +16,24 @@ place rather than remembered in each wrapper:
 
 Timeouts and refusals become :class:`ScannerError` subclasses; the job runner
 turns those into a failed job with a stable error string and stores nothing.
+
+``should_abort`` is polled while the tool runs, so engaging the kill switch
+stops a scan that is already in flight (design doc 4.5) instead of waiting for
+the tool to finish on its own.
 """
 
 from __future__ import annotations
 
+import logging
 import os
 import shutil
 import signal
 import subprocess
+import time
 from dataclasses import dataclass
+from typing import Callable
+
+logger = logging.getLogger(__name__)
 
 # Nothing in the app's environment belongs in a scanner's environment except
 # what a normal login shell would provide.
@@ -47,6 +56,10 @@ class ScannerTimeout(ScannerError):
 
 class ScannerFailed(ScannerError):
     """The tool ran and reported failure."""
+
+
+class ScannerAborted(ScannerError):
+    """The operator stopped all scanning while this tool was running."""
 
 
 @dataclass(frozen=True)
@@ -90,8 +103,16 @@ def run_tool(
     timeout: float,
     max_output_bytes: int = 8_000_000,
     cwd: str | None = None,
+    should_abort: Callable[[], bool] | None = None,
+    poll_interval: float = 1.0,
 ) -> ToolResult:
-    """Execute ``argv`` and capture its output. Raises :class:`ScannerError`."""
+    """Execute ``argv`` and capture its output. Raises :class:`ScannerError`.
+
+    ``should_abort`` is asked once every ``poll_interval`` seconds while the tool
+    runs; a True answer kills the process group and raises :class:`ScannerAborted`.
+    A probe that raises keeps the scan going: the switch lives in the database,
+    and a transient read error must not be mistaken for an operator decision.
+    """
 
     if not argv:
         raise ScannerFailed("Empty command line")
@@ -113,17 +134,30 @@ def run_tool(
     except PermissionError as exc:
         raise ScannerUnavailable(f"{args[0]} is not executable") from exc
 
-    try:
-        stdout, stderr = process.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        _kill_group(process)
+    label = os.path.basename(args[0])
+    deadline = time.monotonic() + max(0.0, float(timeout))
+    # communicate() may be retried after a timeout without losing output, so this
+    # loop is both the deadline and the abort poll.
+    wait = max(0.05, min(float(poll_interval), 1.0))
+
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            _kill_group(process)
+            _drain(process)
+            raise ScannerTimeout(
+                f"{label} exceeded the {int(timeout)}s budget and was killed"
+            )
         try:
-            stdout, stderr = process.communicate(timeout=5)
-        except subprocess.TimeoutExpired:  # pragma: no cover - SIGKILL ignored
-            stdout, stderr = b"", b""
-        raise ScannerTimeout(
-            f"{os.path.basename(args[0])} exceeded the {int(timeout)}s budget and was killed"
-        ) from None
+            stdout, stderr = process.communicate(timeout=min(wait, remaining))
+            break
+        except subprocess.TimeoutExpired:
+            if should_abort is not None and _abort_requested(should_abort):
+                _kill_group(process)
+                _drain(process)
+                raise ScannerAborted(
+                    f"{label} was stopped mid-run: all scanning was cancelled"
+                ) from None
 
     return ToolResult(
         argv=tuple(args),
@@ -131,6 +165,21 @@ def run_tool(
         stdout=stdout[:max_output_bytes].decode("utf-8", "replace"),
         stderr=stderr[-_MAX_STDERR_BYTES:].decode("utf-8", "replace"),
     )
+
+
+def _abort_requested(should_abort: Callable[[], bool]) -> bool:
+    try:
+        return bool(should_abort())
+    except Exception:  # the probe's own failure is reported where it happened
+        logger.warning("kill-switch probe failed; letting the scan continue", exc_info=True)
+        return False
+
+
+def _drain(process: subprocess.Popen) -> tuple[bytes, bytes]:
+    try:
+        return process.communicate(timeout=5)
+    except subprocess.TimeoutExpired:  # pragma: no cover - SIGKILL ignored
+        return b"", b""
 
 
 def _kill_group(process: subprocess.Popen) -> None:

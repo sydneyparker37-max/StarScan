@@ -642,6 +642,22 @@ def kill_switch_endpoint(
     }
 
 
+@router.post("/admin/reconcile")
+def reconcile_endpoint(session: SessionDep, actor: OperatorDep) -> dict:
+    """Close out jobs whose queue entry no longer exists (a worker died mid-scan).
+
+    Reads the queue's own record, so it is safe while workers are busy: a job the
+    queue still owns is left alone, and a queue that cannot be read is reported as
+    unresolved rather than assumed dead.
+    """
+
+    from app.reconcile import reconcile_stuck_jobs
+
+    report = reconcile_stuck_jobs(session, actor=actor)
+    session.commit()
+    return {"reconcile": report.to_dict(), "by": actor}
+
+
 @router.get("/summary")
 def summary(session: SessionDep) -> dict:
     """What the dashboard needs, from the database rather than memory."""

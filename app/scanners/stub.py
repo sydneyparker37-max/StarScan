@@ -7,6 +7,8 @@ adds nmap and testssl.sh behind this same interface.
 
 from __future__ import annotations
 
+from typing import Callable
+
 from app.enums import Category, Confidence, Profile, Severity
 from app.scanners.base import Asset, Plan, RawFinding, RawResult, Scanner
 
@@ -42,7 +44,8 @@ class StubScanner(Scanner):
             notes="Stub scanner: records reachability of the pipeline, not of the host.",
         )
 
-    def run(self, plan: Plan) -> RawResult:
+    def run(self, plan: Plan, *, should_abort: Callable[[], bool] | None = None) -> RawResult:
+        # Nothing is sent anywhere, so there is nothing to interrupt.
         return RawResult(
             scanner=self.name,
             plan=plan,

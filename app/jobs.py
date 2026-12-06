@@ -8,6 +8,7 @@ engagement from the database and re-runs the gate before it does anything else
 from __future__ import annotations
 
 import logging
+import time
 import uuid
 from dataclasses import replace
 from datetime import datetime, timezone
@@ -25,9 +26,14 @@ from app.normalise import normalise, normalise_host
 from app.pipeline import merge_finding, upsert_asset
 from app.scanners import get_scanner
 from app.scanners.base import Asset
+from app.scanners.process import ScannerAborted
 from app.scope import ScopeViolation, assert_in_scope, load_scope, select_in_scope_hosts
 
 logger = logging.getLogger(__name__)
+
+# The kill switch lives in the database, so a running scanner polls it through a
+# cache: this is the longest the runner can be blind to an operator's stop.
+KILL_SWITCH_POLL_SECONDS = 2.0
 
 
 def get_redis():
@@ -46,14 +52,20 @@ def get_queue():
 def enqueue_job_ids(job_ids: list[uuid.UUID]) -> dict[str, str]:
     """Push jobs to RQ. Returns the rq job id per scan job id."""
 
+    settings = get_settings()
     queue = get_queue()
+    # RQ kills a job that outlives job_timeout, so the queue's budget has to be
+    # the larger of the two: at 600s against a 900s scanner budget the queue
+    # killed scans that were still inside their own timeout, leaving the row
+    # `running` with nothing behind it.
+    job_timeout = max(60, int(settings.scanner_timeout_seconds) + 120)
     mapping: dict[str, str] = {}
     for job_id in job_ids:
         rq_job = queue.enqueue(
             "app.jobs.run_scan_job",
             str(job_id),
             job_id=f"scan-{job_id}",
-            job_timeout=600,
+            job_timeout=job_timeout,
             result_ttl=3600,
             failure_ttl=86400,
         )
@@ -63,6 +75,29 @@ def enqueue_job_ids(job_ids: list[uuid.UUID]) -> dict[str, str]:
 
 def _terminal(state: JobState) -> bool:
     return state in (JobState.SUCCEEDED, JobState.FAILED, JobState.BLOCKED)
+
+
+def kill_switch_probe(interval: float = KILL_SWITCH_POLL_SECONDS):
+    """A cheap ``should_abort`` for a scanner that is already running.
+
+    It is called from the process runner's poll loop, so it opens its own short
+    session instead of touching the job's: the job's session must not be reused
+    while a subprocess is draining. The answer is cached for ``interval`` seconds
+    because every read is a database round trip.
+    """
+
+    state = {"checked": float("-inf"), "engaged": False}
+
+    def probe() -> bool:
+        moment = time.monotonic()
+        if moment - state["checked"] < interval:
+            return bool(state["engaged"])
+        state["checked"] = moment
+        with session_scope() as session:
+            state["engaged"] = read_kill_switch(session).engaged
+        return bool(state["engaged"])
+
+    return probe
 
 
 def recompute_run_state(session: Session, run: ScanRun, *, now: datetime | None = None) -> RunState:
@@ -187,21 +222,52 @@ def execute_job(session: Session, job_id: uuid.UUID) -> None:
             recompute_run_state(session, run, now=now)
         return
 
+    # Enforcement point 2b: the switch is re-read while the tool runs, so an
+    # operator who engages it mid-scan stops that scan rather than the next one.
+    probe = kill_switch_probe()
     try:
         plan = scanner.preflight(
             Asset(host=job.host, port=job.port, service=job.service), job.profile
         )
         # The rate ceiling is applied at the wrapper, from the engagement.
         plan = replace(plan, max_requests_per_second=scope.max_requests_per_second)
-        raw = scanner.run(plan)
+        raw = scanner.run(plan, should_abort=probe)
         raw_findings = scanner.parse(raw)
+    except ScannerAborted as exc:
+        # A partial scan is not a result: store nothing, and close the run as
+        # cancelled so it is not mistaken for a scan that found nothing.
+        logger.warning("scan job %s interrupted by the kill switch: %s", job.id, exc)
+        stopped = datetime.now(timezone.utc)
+        job.state = JobState.FAILED
+        job.error = f"KILL_SWITCH: {exc}"
+        job.finished_at = stopped
+        if run is not None:
+            run.state = RunState.CANCELLED
+            run.error = job.error
+            run.finished_at = stopped
+        append_audit(
+            session,
+            actor="worker",
+            action="scan_job_aborted_kill_switch",
+            object_type="scan_job",
+            object_id=str(job.id),
+            detail={
+                "scanner": job.scanner,
+                "host": job.host,
+                "port": job.port,
+                "detail": str(exc),
+            },
+            now=stopped,
+        )
+        return
     except Exception as exc:  # a scanner crash must not lose the rest of the run
         logger.exception("scanner %s failed on %s", job.scanner, job.host)
+        failed_at = datetime.now(timezone.utc)
         job.state = JobState.FAILED
         job.error = f"SCANNER_ERROR: {type(exc).__name__}: {exc}"
-        job.finished_at = now
+        job.finished_at = failed_at
         if run is not None:
-            recompute_run_state(session, run, now=now)
+            recompute_run_state(session, run, now=failed_at)
         return
 
     # Enforcement point 3: never store a result for a host that was not in scope.
@@ -259,8 +325,9 @@ def execute_job(session: Session, job_id: uuid.UUID) -> None:
                 now=now,
             )
 
+    finished = datetime.now(timezone.utc)
     job.state = JobState.SUCCEEDED
-    job.finished_at = now
+    job.finished_at = finished
     job.error = None
     append_audit(
         session,
@@ -275,11 +342,11 @@ def execute_job(session: Session, job_id: uuid.UUID) -> None:
             "findings_stored": stored,
             "findings_discarded": sum(1 for f in raw_findings) - stored,
         },
-        now=now,
+        now=finished,
     )
 
     if run is not None:
-        recompute_run_state(session, run, now=now)
+        recompute_run_state(session, run, now=finished)
 
 
 def execute_pending_jobs_for_run(session: Session, run_id: uuid.UUID) -> int:

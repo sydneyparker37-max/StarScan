@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -31,7 +32,8 @@ from app.models import (
 )
 from app.normalise import normalise
 from app.pipeline import merge_finding, upsert_asset
-from app.scanners.base import RawFinding
+from app.scanners.base import RawFinding, RawResult
+from app.scanners.process import ScannerAborted, run_tool
 from app.scanners.stub import StubScanner
 from app.services import create_run
 
@@ -317,3 +319,81 @@ def test_a_fixed_finding_reopens_when_it_reappears(session, fixture_rows):
     )
     assert reopened
     assert again.status == FindingStatus.OPEN
+
+
+def test_run_tool_stops_a_running_tool_when_the_probe_says_abort():
+    """A tool that ignores nothing: the poll is what makes the switch bite."""
+
+    started = time.monotonic()
+    with pytest.raises(ScannerAborted):
+        run_tool(["sleep", "30"], timeout=60, should_abort=lambda: True, poll_interval=0.05)
+
+    assert time.monotonic() - started < 10
+
+
+def test_run_tool_keeps_going_when_the_probe_itself_fails():
+    """A database blip is not an operator decision."""
+
+    def broken():
+        raise RuntimeError("database unavailable")
+
+    result = run_tool(["sleep", "0.3"], timeout=10, should_abort=broken, poll_interval=0.05)
+
+    assert result.ok
+
+
+def test_the_kill_switch_stops_a_scan_that_is_already_running(
+    session, fixture_rows, monkeypatch
+):
+    """Engaging the switch mid-scan must stop the tool, not wait for it (4.5)."""
+
+    engagement, _ = fixture_rows
+
+    class SlowScanner(StubScanner):
+        def run(self, plan, *, should_abort=None):
+            result = run_tool(
+                ["sleep", "30"], timeout=60, should_abort=should_abort, poll_interval=0.05
+            )
+            return RawResult(scanner=self.name, plan=plan, payload=result.stdout)
+
+    monkeypatch.setattr("app.jobs.get_scanner", lambda name: SlowScanner())
+
+    # The operator engages the switch while the tool is running, so the worker's
+    # probe sees it on its second look.
+    calls = {"n": 0}
+
+    def probe():
+        calls["n"] += 1
+        return calls["n"] > 1
+
+    monkeypatch.setattr("app.jobs.kill_switch_probe", lambda *args, **kwargs: probe)
+
+    run = enqueue(session, engagement)
+    job = jobs_of(session, run)[0]
+    started = time.monotonic()
+    execute_job(session, job.id)
+    elapsed = time.monotonic() - started
+    session.flush()
+
+    assert elapsed < 20, "the 30s scanner ran to completion instead of being stopped"
+    assert job.state == JobState.FAILED
+    assert job.error.startswith("KILL_SWITCH")
+    assert run.state.value == "cancelled"
+    assert run.finished_at is not None
+    assert "scan_job_aborted_kill_switch" in audit_actions(session)
+    assert session.execute(select(Finding)).scalars().all() == []
+
+
+def test_a_finished_job_records_the_duration_it_actually_took(session, fixture_rows):
+    """One timestamp for start and finish made every job look instantaneous."""
+
+    engagement, _ = fixture_rows
+    run = enqueue(session, engagement)
+    job = jobs_of(session, run)[0]
+
+    execute_job(session, job.id)
+    session.flush()
+
+    assert job.state == JobState.SUCCEEDED
+    assert job.started_at is not None and job.finished_at is not None
+    assert job.finished_at > job.started_at
