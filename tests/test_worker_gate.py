@@ -397,3 +397,52 @@ def test_a_finished_job_records_the_duration_it_actually_took(session, fixture_r
     assert job.state == JobState.SUCCEEDED
     assert job.started_at is not None and job.finished_at is not None
     assert job.finished_at > job.started_at
+
+
+def test_a_name_that_resolves_to_loopback_is_blocked_before_any_tool_runs(
+    session, fixture_rows, monkeypatch
+):
+    """The name was authorised; the address it points at was not."""
+
+    engagement, _ = fixture_rows
+    run = enqueue(session, engagement)
+    job = jobs_of(session, run)[0]
+
+    monkeypatch.setattr("app.jobs.resolve_addresses", lambda host, port=None: ("127.0.0.1",))
+
+    execute_job(session, job.id)
+    session.flush()
+
+    assert job.state == JobState.BLOCKED
+    assert "DNS_UNSAFE_ADDRESS" in job.error
+    assert run.state.value == "blocked"
+    assert session.execute(select(Finding)).scalars().all() == []
+
+    blocked = session.execute(
+        select(AuditLog).where(AuditLog.action == "scope_violation_blocked")
+    ).scalars().all()
+    assert blocked[-1].detail["stage"] == "worker_resolution"
+    assert blocked[-1].detail["violation"]["address"] == "127.0.0.1"
+
+
+def test_the_scan_is_pinned_to_the_address_the_gate_validated(
+    session, fixture_rows, monkeypatch
+):
+    """Resolve once, then scan that address: a later DNS answer cannot move it."""
+
+    engagement, _ = fixture_rows
+    run = enqueue(session, engagement)
+    job = jobs_of(session, run)[0]
+    addresses = ("93.184.216.34", "2606:2800:220:1:248:1893:25c8:1946")
+
+    monkeypatch.setattr("app.jobs.resolve_addresses", lambda host, port=None: addresses)
+
+    execute_job(session, job.id)
+    session.flush()
+
+    assert job.state == JobState.SUCCEEDED
+    completed = session.execute(
+        select(AuditLog).where(AuditLog.action == "scan_job_completed")
+    ).scalars().all()
+    assert completed[-1].detail["pinned_address"] == "93.184.216.34"
+    assert set(completed[-1].detail["resolved_addresses"]) == set(addresses)

@@ -199,7 +199,10 @@ three points, each independently sufficient:
 1. **Enqueue** (`services.create_run`) — the whole enqueue is atomic: one
    out-of-scope target creates no run and no jobs.
 2. **Worker, before a command exists** (`jobs.run_scan_job`) — scope is re-read
-   from the database; the job payload is never trusted.
+   from the database; the job payload is never trusted. The host is then
+   resolved once (`app/resolution.py`) and every address it points at is checked
+   (`pin_resolved_address`), so the decision is about an address and not only a
+   name.
 3. **After the scan** (`select_in_scope_hosts`) — anything reported for a host
    that was not authorised (redirect target, discovered subdomain, third-party
    dependency) is discarded and audited.
@@ -217,6 +220,19 @@ Rules:
 | Profile not in `allowed_profiles`, port outside `allowed_ports` | refused |
 | Engagement has no verified targets | refused before any host check |
 | Target verification expired | refused (`TARGET_VERIFICATION_EXPIRED`), and `load_scope` never treats it as verified |
+| Verified `example.com` resolves to `127.0.0.1`, `10.1.2.3`, `169.254.169.254`, `100.64.0.1`, `fe80::1` or another non-public address, with no CIDR authorised | refused (`DNS_UNSAFE_ADDRESS`) — a name authorisation is not an address authorisation |
+| Engagement authorises `10.0.0.0/8`, the name resolves to `10.1.2.3` | allowed, and the scan is pinned to `10.1.2.3` |
+| Engagement authorises `10.0.0.0/8`, the name resolves to `192.168.0.10` | refused (`DNS_ADDRESS_NOT_IN_SCOPE`) |
+| The name does not resolve at all | refused (`DNS_RESOLUTION_FAILED`) — an address nobody can name is an address nobody authorised |
+| Verified IP literal, but the resolver disagrees with it | refused |
+| One name, several addresses, one of them unauthorised | the whole name is refused |
+
+The worker resolves *then* scans: the scanned command gets the validated address
+as its target, not the hostname. nmap is pointed straight at the address;
+testssl.sh gets `--ip`, which connects to that address while keeping the URI
+hostname for SNI and the certificate checks. The completion audit record carries
+`resolved_addresses` and `pinned_address` so an operator can see what was
+checked and where the traffic went.
 
 Rate ceiling (`max_requests_per_second`) is applied by the runner from the
 engagement into every `Plan`; scanners cannot raise it.
@@ -315,6 +331,10 @@ Coverage highlights:
 * `test_worker_gate.py` — worker-side refusal after suspension, forged job
   payloads, post-scan host filtering, kill switch behaviour, idempotent jobs,
   cross-scanner dedupe and reopening of a fixed finding.
+* `test_resolution.py` — resolve-then-scan: normalisation, resolver failure,
+  loopback/RFC1918/link-local/CGNAT/multicast answers without an authorised
+  CIDR, an internal address that *is* authorised, one bad address among good
+  ones, excluded ranges, and an IP literal the resolver contradicts.
 * `test_audit.py` — chain linkage, tamper detection, and the database triggers
   that reject `UPDATE`, `DELETE` and `TRUNCATE`.
 * `test_verification.py` — TXT and well-known checks, redirect-to-another-host

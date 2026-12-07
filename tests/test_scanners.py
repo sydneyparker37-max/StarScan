@@ -111,6 +111,38 @@ def test_run_applies_the_engagement_rate_ceiling():
     assert args[args.index("--max-rate") + 1] == "7"
 
 
+def test_nmap_scans_the_pinned_address_not_the_name():
+    scanner = NmapScanner()
+    plan = replace(tls_plan(), pinned_address="93.184.216.34")
+    raw = scanner.run(plan)
+
+    assert raw.payload["argv"][-1] == "93.184.216.34"
+
+
+def test_testssl_connects_to_the_pinned_address_and_keeps_the_authorised_name():
+    scanner = TestsslScanner()
+    plan = replace(
+        Plan(scanner="testssl", host="example.com", port=443, profile=Profile.TLS),
+        pinned_address="93.184.216.34",
+    )
+    raw = scanner.run(plan)
+    argv = raw.payload["argv"]
+
+    assert argv[argv.index("--ip") + 1] == "93.184.216.34"
+    assert argv[-1] == "example.com:443"
+
+
+def test_testssl_brackets_a_pinned_ipv6_address():
+    scanner = TestsslScanner()
+    plan = replace(
+        Plan(scanner="testssl", host="example.com", port=443, profile=Profile.TLS),
+        pinned_address="2606:2800:220:1:248:1893:25c8:1946",
+    )
+    argv = scanner.run(plan).payload["argv"]
+
+    assert argv[argv.index("--ip") + 1] == "[2606:2800:220:1:248:1893:25c8:1946]"
+
+
 # --------------------------------------------------------------------------- #
 # nmap: parsing
 # --------------------------------------------------------------------------- #

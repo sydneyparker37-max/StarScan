@@ -153,6 +153,9 @@ class NmapScanner(Scanner):
         settings = get_settings()
         binary = resolve_binary(settings.nmap_binary) or settings.nmap_binary
         rate = max(1, int(plan.max_requests_per_second))
+        # Scan the address the gate validated, not the name it validated: the
+        # name is only used to decide *whether* to scan.
+        target = plan.pinned_address or plan.host
 
         if plan.profile == Profile.DISCOVERY:
             # Host discovery only: no port scan to send at all.
@@ -163,7 +166,7 @@ class NmapScanner(Scanner):
                 str(rate),
                 "-oX",
                 "-",
-                plan.host,
+                target,
             ]
 
         port = plan.port or 443
@@ -181,7 +184,7 @@ class NmapScanner(Scanner):
             f"{max(30, int(settings.scanner_timeout_seconds) - 30)}s",
             "-oX",
             "-",
-            plan.host,
+            target,
         ]
 
     def preflight(self, asset: Asset, profile: Profile) -> Plan:

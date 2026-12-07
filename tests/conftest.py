@@ -118,6 +118,12 @@ def auth() -> dict:
 # Fake scanner binaries
 # --------------------------------------------------------------------------- #
 
+# A public, globally routable address: hosts in the fixtures are verified names,
+# and a name resolving into private space is refused unless the engagement
+# authorises that range as a CIDR. Tests that care about resolution patch
+# ``app.jobs.resolve_addresses`` themselves.
+FAKE_RESOLVED_ADDRESS = "93.184.216.34"
+
 # The suite must never send a packet, and CI has no nmap, so the wrappers run
 # against scripts that speak the tools' real output formats: genuine nmap XML on
 # stdout and a genuine testssl.sh JSON report written to --jsonfile. That way the
@@ -171,6 +177,18 @@ def _write_script(path: Path, body: str) -> Path:
     path.write_text(body)
     path.chmod(0o755)
     return path
+
+
+@pytest.fixture(autouse=True)
+def fake_dns(monkeypatch):
+    """No test may touch a resolver: DNS is a network call and CI has neither a
+    reliable resolver nor the right to one. Tests about resolution inject their
+    own resolver; this keeps every other job's name public and stable."""
+
+    monkeypatch.setattr(
+        "app.jobs.resolve_addresses", lambda host, port=None: (FAKE_RESOLVED_ADDRESS,)
+    )
+    return FAKE_RESOLVED_ADDRESS
 
 
 @pytest.fixture(autouse=True)

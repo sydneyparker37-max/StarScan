@@ -155,6 +155,12 @@ class TestsslScanner(Scanner):
     def _argv(self, plan: Plan, report_path: str) -> list[str]:
         settings = get_settings()
         binary = self.binary() or settings.testssl_binary
+        # --ip connects to the address the gate validated while the URI keeps the
+        # authorised name, so SNI and the certificate checks still describe it.
+        pinned: list[str] = []
+        if plan.pinned_address:
+            address = plan.pinned_address
+            pinned = ["--ip", f"[{address}]" if ":" in address else address]
         return [
             binary,
             "--quiet",
@@ -166,6 +172,7 @@ class TestsslScanner(Scanner):
             "5",
             "--jsonfile",
             report_path,
+            *pinned,
             "--protocols",
             "--ciphers",
             "--server-defaults",

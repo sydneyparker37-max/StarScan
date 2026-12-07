@@ -26,8 +26,15 @@ from app.normalise import normalise, normalise_host
 from app.pipeline import merge_finding, upsert_asset
 from app.scanners import get_scanner
 from app.scanners.base import Asset
+from app.resolution import resolve_addresses
 from app.scanners.process import ScannerAborted
-from app.scope import ScopeViolation, assert_in_scope, load_scope, select_in_scope_hosts
+from app.scope import (
+    ScopeViolation,
+    assert_in_scope,
+    load_scope,
+    pin_resolved_address,
+    select_in_scope_hosts,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -176,9 +183,15 @@ def execute_job(session: Session, job_id: uuid.UUID) -> None:
         run.started_at = run.started_at or now
 
     # Enforcement point 2: re-read scope from the database.
+    stage = "worker_pre_scan"
     try:
         scope = load_scope(session, job.engagement_id)
         assert_in_scope(scope, job.host, job.port, job.profile, now=now)
+        # The name check above authorises a name; this authorises an address, and
+        # the scan is pinned to it so DNS cannot move it afterwards.
+        stage = "worker_resolution"
+        addresses = resolve_addresses(job.host, port=job.port)
+        pinned = pin_resolved_address(scope, job.host, addresses)
     except LookupError as exc:
         job.state = JobState.FAILED
         job.error = f"ENGAGEMENT_MISSING: {exc}"
@@ -201,7 +214,7 @@ def execute_job(session: Session, job_id: uuid.UUID) -> None:
             object_type="scan_job",
             object_id=str(job.id),
             detail={
-                "stage": "worker_pre_scan",
+                "stage": stage,
                 "scanner": job.scanner,
                 "host": job.host,
                 "port": job.port,
@@ -229,8 +242,13 @@ def execute_job(session: Session, job_id: uuid.UUID) -> None:
         plan = scanner.preflight(
             Asset(host=job.host, port=job.port, service=job.service), job.profile
         )
-        # The rate ceiling is applied at the wrapper, from the engagement.
-        plan = replace(plan, max_requests_per_second=scope.max_requests_per_second)
+        # The rate ceiling is applied at the wrapper, from the engagement, and
+        # so is the address: the scanner never resolves the name itself.
+        plan = replace(
+            plan,
+            max_requests_per_second=scope.max_requests_per_second,
+            pinned_address=pinned,
+        )
         raw = scanner.run(plan, should_abort=probe)
         raw_findings = scanner.parse(raw)
     except ScannerAborted as exc:
@@ -339,6 +357,8 @@ def execute_job(session: Session, job_id: uuid.UUID) -> None:
             "scanner": job.scanner,
             "host": job.host,
             "port": job.port,
+            "resolved_addresses": list(addresses),
+            "pinned_address": pinned,
             "findings_stored": stored,
             "findings_discarded": sum(1 for f in raw_findings) - stored,
         },

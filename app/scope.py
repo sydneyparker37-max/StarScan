@@ -8,7 +8,10 @@ thing that touches the database is :func:`load_scope`.
 Three enforcement points call into this module:
 
 1. ``services.create_run``  - refuse at enqueue.
-2. ``jobs.run_scan_job``    - refuse in the worker, after re-reading the DB.
+2. ``jobs.run_scan_job``    - refuse in the worker, after re-reading the DB; then
+   resolve the host once (``app.resolution``) and check every address it points
+   at (:func:`pin_resolved_address`) so a name cannot be re-pointed between the
+   check and the scan.
 3. ``jobs.run_scan_job``    - drop post-scan hosts that were never in scope.
 """
 
@@ -57,6 +60,9 @@ MISSING_AUTHORISER = "MISSING_AUTHORISER"
 PORT_NOT_ALLOWED = "PORT_NOT_ALLOWED"
 INVALID_PORT = "INVALID_PORT"
 INVALID_HOST = "INVALID_HOST"
+DNS_RESOLUTION_FAILED = "DNS_RESOLUTION_FAILED"
+DNS_ADDRESS_NOT_IN_SCOPE = "DNS_ADDRESS_NOT_IN_SCOPE"
+DNS_UNSAFE_ADDRESS = "DNS_UNSAFE_ADDRESS"
 
 
 @dataclass(frozen=True)
@@ -112,6 +118,24 @@ def _is_ip(value: str) -> bool:
     except ValueError:
         return False
     return True
+
+
+def _is_public_unicast(address) -> bool:
+    """Globally routable unicast only.
+
+    ``is_global`` alone is not enough: multicast addresses report as global, and
+    a name resolving to one must never be scanned on the strength of a hostname.
+    """
+
+    return bool(
+        address.is_global
+        and not address.is_multicast
+        and not address.is_reserved
+        and not address.is_unspecified
+        and not address.is_loopback
+        and not address.is_link_local
+        and not address.is_private
+    )
 
 
 def _as_network(pattern: str):
@@ -316,6 +340,100 @@ def select_in_scope_hosts(
             blocked.append(violation.to_dict())
 
     return allowed, blocked
+
+
+def pin_resolved_address(
+    scope: EngagementScope, host: str, addresses: Iterable[str]
+) -> str:
+    """Validate where ``host`` resolves and return the address to scan.
+
+    A hostname authorisation is not an address authorisation: between the gate's
+    name check and the scanner opening a socket, DNS can point the name anywhere
+    (a deliberate rebinding, an expired record, an attacker-controlled zone).
+    The worker therefore resolves the name itself and checks every address, then
+    hands the scanner that address instead of the name.
+
+    Rules, applied to *every* address the name resolves to:
+
+    - excluded patterns refuse it, exactly as they do for a name;
+    - an address inside a verified IP/CIDR target is authorised;
+    - when the engagement authorises no address space at all, only a globally
+      routable address is accepted - loopback, RFC1918, link-local, CGNAT,
+      multicast, unspecified and reserved ranges have to be authorised as a
+      CIDR before a hostname may send traffic there;
+    - when the engagement *does* authorise address space, an address outside it
+      is refused rather than scanned.
+
+    Returns the lowest-sorted checked address so one scan cannot fan out to
+    addresses nobody validated. Raises :class:`ScopeViolation` otherwise.
+    """
+
+    host_n = normalise_host(host)
+    if not host_n:
+        raise ScopeViolation(INVALID_HOST, "Empty host", host=host)
+
+    candidates = [str(value).strip() for value in addresses if str(value).strip()]
+    if not candidates:
+        raise ScopeViolation(
+            DNS_RESOLUTION_FAILED,
+            f"{host_n} resolved to no addresses; nothing can be authorised",
+            host=host_n,
+        )
+
+    checked: list[str] = []
+    for raw in candidates:
+        text = raw.split("%", 1)[0]  # drop an IPv6 zone id
+        try:
+            address = ip_address(text)
+        except ValueError:
+            raise ScopeViolation(
+                DNS_ADDRESS_NOT_IN_SCOPE,
+                f"{host_n} resolved to {raw!r}, which is not an IP address",
+                host=host_n,
+                address=raw,
+            ) from None
+        text = str(address)
+
+        violation = _violation_for_host(scope, text)
+        if violation is None:
+            checked.append(text)
+            continue
+        if violation.code != HOST_NOT_IN_SCOPE:
+            # Excluded or expired range: the address carries its own refusal.
+            raise violation
+
+        has_address_space = any(
+            _is_ip(normalise_host(pattern)) or "/" in normalise_host(pattern)
+            for pattern in scope.verified_hosts
+        )
+        if has_address_space:
+            raise ScopeViolation(
+                DNS_ADDRESS_NOT_IN_SCOPE,
+                f"{host_n} resolves to {text}, outside the engagement's authorised ranges",
+                host=host_n,
+                address=text,
+            )
+        if not _is_public_unicast(address):
+            raise ScopeViolation(
+                DNS_UNSAFE_ADDRESS,
+                f"{host_n} resolves to {text}, which is not a publicly routable address; "
+                "authorise the range as a CIDR target to scan internal space",
+                host=host_n,
+                address=text,
+            )
+        checked.append(text)
+
+    # A literal must resolve to itself: if the resolver disagrees with the host
+    # string, the job is for an address the gate never saw.
+    if _is_ip(host_n) and str(ip_address(host_n)) not in checked:
+        raise ScopeViolation(
+            DNS_ADDRESS_NOT_IN_SCOPE,
+            f"{host_n} resolved to {sorted(checked)}, which does not include the host itself",
+            host=host_n,
+            addresses=sorted(checked),
+        )
+
+    return sorted(checked, key=lambda value: (ip_address(value).version, ip_address(value)))[0]
 
 
 def load_scope(session: Session, engagement_id: uuid.UUID) -> EngagementScope:

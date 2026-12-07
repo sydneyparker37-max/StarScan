@@ -45,6 +45,10 @@ class Plan:
     notes: str = ""
     # Applied by the runner from the engagement, never chosen by the scanner.
     max_requests_per_second: int = 2
+    # The address the scope gate validated for ``host``. Set by the worker, never
+    # by a scanner: a tool must connect to the address that was checked while it
+    # keeps ``host`` for SNI and vhost purposes.
+    pinned_address: str | None = None
 
 
 @dataclass
