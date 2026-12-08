@@ -20,5 +20,19 @@ def _dt(value: datetime | None, fmt: str = "%Y-%m-%d %H:%M UTC") -> str:
     return value.strftime(fmt)
 
 
+def _ts(value, fmt: str = "%Y-%m-%d %H:%M UTC") -> str:
+    """The report payload carries ISO strings, not datetimes: parse and format."""
+
+    if not value:
+        return "—"
+    if isinstance(value, str):
+        try:
+            value = datetime.fromisoformat(value)
+        except ValueError:
+            return value
+    return _dt(value, fmt)
+
+
 templates.env.filters["dt"] = _dt
+templates.env.filters["ts"] = _ts
 templates.env.filters["sev"] = lambda value: str(getattr(value, "value", value))

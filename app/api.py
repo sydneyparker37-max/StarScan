@@ -30,6 +30,7 @@ from app.enums import (
 )
 from app.models import Asset, Engagement, EngagementTarget, Finding, ScanJob, ScanRun, Target
 from app.pipeline import run_findings
+from app.report import build_report
 from app.scope import ScopeViolation, load_scope
 from app.services import (
     NotFound,
@@ -548,6 +549,16 @@ def get_run(run_id: uuid.UUID, session: SessionDep) -> dict:
             ),
         },
     }
+
+
+@router.get("/runs/{run_id}/report")
+def get_run_report(run_id: uuid.UUID, session: SessionDep) -> dict:
+    """The client-facing report, including the coverage statement it must carry."""
+
+    run = session.get(ScanRun, run_id)
+    if run is None:
+        raise HTTPException(404, detail={"code": "NOT_FOUND", "message": "Run not found"})
+    return {"report": build_report(session, run)}
 
 
 # --------------------------------------------------------------------------- #

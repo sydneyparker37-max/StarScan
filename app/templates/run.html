@@ -9,6 +9,10 @@
   requested by <span class="mono">{{ run.requested_by }}</span>
 </p>
 
+<div class="toolbar">
+  <a href="/runs/{{ run.id }}/report">Client report with coverage statement →</a>
+</div>
+
 {% if run.state.value == 'blocked' %}
   <div class="note bad">
     <strong>Refused by the scope gate.</strong> {{ run.error }} Nothing was sent to the target.

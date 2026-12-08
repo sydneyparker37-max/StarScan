@@ -23,6 +23,7 @@ from app.enums import SEVERITY_ORDER, Severity
 from app.killswitch import read_kill_switch
 from app.models import Asset, AuditLog, Engagement, EngagementTarget, Finding, ScanJob, ScanRun, Target
 from app.pipeline import run_findings
+from app.report import build_report
 from app.scope import load_scope
 from app.templating import templates
 
@@ -163,6 +164,18 @@ def run_page(run_id: uuid.UUID, request: Request, session=Depends(get_session)):
             "engagement": engagement,
             "coverage": coverage,
         },
+    )
+
+
+@app.get("/runs/{run_id}/report", response_class=HTMLResponse)
+def run_report_page(run_id: uuid.UUID, request: Request, session=Depends(get_session)):
+    """The client-facing deliverable: coverage first, findings second."""
+
+    run = session.get(ScanRun, run_id)
+    if run is None:
+        return HTMLResponse("<h1>Run not found</h1>", status_code=404)
+    return templates.TemplateResponse(
+        request, "report.html", {"report": build_report(session, run)}
     )
 
 

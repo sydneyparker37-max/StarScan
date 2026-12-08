@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ report.engagement.name }} — StarScan report</title>
+  <style>
+    :root {
+      --ink: #16202a;
+      --muted: #5b6b78;
+      --line: #d7dee4;
+      --panel: #f6f8fa;
+      --accent: #1c6b52;
+      --critical: #b42318;
+      --high: #b54708;
+      --medium: #7a5900;
+      --low: #175cd3;
+      --info: #52606d;
+      --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; background: #fff; color: var(--ink);
+      font: 15px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
+    header.bar {
+      display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap;
+      padding: 18px 0; border-bottom: 2px solid var(--ink); margin-bottom: 26px;
+    }
+    header.bar .brand { font-weight: 700; letter-spacing: .2px; font-size: 18px; }
+    header.bar .brand span { color: var(--accent); }
+    header.bar .meta { color: var(--muted); font-size: 12.5px; font-family: var(--mono); margin-left: auto; }
+    main { max-width: 900px; margin: 0 auto; padding: 0 28px 70px; }
+    h1 { font-size: 27px; line-height: 1.25; margin: 0 0 6px; }
+    h2 { font-size: 18px; margin: 36px 0 10px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+    h3 { font-size: 16px; margin: 22px 0 6px; }
+    p { margin: 8px 0; }
+    .eyebrow { color: var(--muted); text-transform: uppercase; letter-spacing: 1.2px; font-size: 11.5px; font-weight: 700; margin: 0 0 6px; }
+    .lede { color: var(--muted); }
+    .mono, code { font-family: var(--mono); font-size: 12.5px; }
+    code { background: var(--panel); padding: 1px 5px; border-radius: 3px; }
+    .statement {
+      border: 1px solid var(--line); border-left: 5px solid var(--accent);
+      background: var(--panel); padding: 16px 20px 18px; margin: 22px 0; border-radius: 4px;
+    }
+    .statement.incomplete { border-left-color: var(--high); background: #fff8f0; }
+    .statement.refused { border-left-color: var(--critical); background: #fff5f4; }
+    .statement h2 { margin-top: 0; border: 0; padding: 0; font-size: 13px; text-transform: uppercase; letter-spacing: .9px; color: var(--muted); }
+    .statement .status { font-weight: 650; font-size: 17px; margin: 6px 0; }
+    .counts { display: flex; flex-wrap: wrap; gap: 8px 22px; margin-top: 12px; font-size: 13px; color: var(--muted); }
+    .counts strong { color: var(--ink); font-variant-numeric: tabular-nums; }
+    .pill {
+      display: inline-block; padding: 1px 8px; border-radius: 99px; font-size: 11px;
+      font-weight: 700; letter-spacing: .4px; text-transform: uppercase;
+      border: 1px solid currentColor;
+    }
+    .sev-critical { color: var(--critical); }
+    .sev-high { color: var(--high); }
+    .sev-medium { color: var(--medium); }
+    .sev-low { color: var(--low); }
+    .sev-info { color: var(--info); }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; margin: 10px 0; }
+    th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+    th { font-size: 11.5px; text-transform: uppercase; letter-spacing: .7px; color: var(--muted); }
+    dl.kv { display: grid; grid-template-columns: 210px 1fr; gap: 6px 18px; font-size: 14px; margin: 10px 0; }
+    dl.kv dt { color: var(--muted); }
+    dl.kv dd { margin: 0; }
+    ul.plain { margin: 8px 0; padding-left: 20px; }
+    ul.plain li { margin: 5px 0; }
+    .empty { color: var(--muted); font-style: italic; }
+    .note { border-left: 3px solid var(--high); background: #fff8f0; padding: 9px 14px; margin: 12px 0; font-size: 14px; }
+    article.finding { border: 1px solid var(--line); border-radius: 4px; padding: 14px 18px; margin: 14px 0; }
+    article.finding .where { color: var(--muted); font-size: 13px; margin: 2px 0 8px; }
+    article.finding ol { margin: 8px 0; padding-left: 22px; }
+    article.finding li { margin: 5px 0; }
+    details { margin-top: 10px; }
+    summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+    pre { background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 12px; overflow: auto; font-family: var(--mono); font-size: 12px; }
+    footer { max-width: 900px; margin: 0 auto; padding: 18px 28px 40px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12.5px; }
+    @media print {
+      main { max-width: none; padding: 0; }
+      .statement, article.finding { break-inside: avoid; }
+      h2 { break-after: avoid; }
+      details { display: none; }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <header class="bar">
+    <div class="brand">Star<span>Scan</span></div>
+    <div class="meta">{{ report.report_version }} · generated {{ report.generated_at | ts }}</div>
+  </header>
+
+  <p class="eyebrow">Security assessment report</p>
+  <h1>{{ report.engagement.name }}</h1>
+  <p class="lede">
+    Profile <code>{{ report.run.profile }}</code> ·
+    run <code>{{ report.run.id }}</code>
+    {% if report.engagement.authorisation_ref %} · authorisation <strong>{{ report.engagement.authorisation_ref }}</strong>{% endif %}
+    {% if report.engagement.authoriser_name %} · authorised by <strong>{{ report.engagement.authoriser_name }}</strong>{% endif %}
+  </p>
+
+  {% set tone = 'refused' if report.coverage.status == 'blocked' else ('incomplete' if not report.coverage.complete else '') %}
+  <section class="statement {{ tone }}">
+    <h2>Coverage statement</h2>
+    <p class="status">{{ report.coverage.headline }}</p>
+    <p>{{ report.coverage.summary }}</p>
+    <div class="counts">
+      <span><strong>{{ report.coverage.jobs.succeeded }}</strong> completed</span>
+      <span><strong>{{ report.coverage.jobs.failed }}</strong> failed</span>
+      <span><strong>{{ report.coverage.jobs.blocked }}</strong> refused</span>
+      <span><strong>{{ report.coverage.jobs.pending }}</strong> not yet run</span>
+      <span>of <strong>{{ report.coverage.jobs.total }}</strong> requested</span>
+    </div>
+    <div class="counts">
+      <span>profile covered: <strong>{{ report.coverage.profiles_covered | join(", ") }}</strong></span>
+      <span>profiles authorised but not run: <strong>{{ report.coverage.profiles_not_covered | join(", ") or "none" }}</strong></span>
+    </div>
+  </section>
+
+  <h2>Executive summary</h2>
+  <p>{{ report.executive_summary }}</p>
+  <table>
+    <thead><tr><th>Critical</th><th>High</th><th>Medium</th><th>Low</th><th>Info</th></tr></thead>
+    <tbody>
+      <tr>
+        {% for sev in ["critical", "high", "medium", "low", "info"] %}
+          <td><span class="pill sev-{{ sev }}">{{ report.severity_counts[sev] }}</span></td>
+        {% endfor %}
+      </tr>
+    </tbody>
+  </table>
+
+  <h2>What was tested</h2>
+  {% if report.coverage.tested %}
+    <ul class="plain">{% for line in report.coverage.tested %}<li class="mono">{{ line }}</li>{% endfor %}</ul>
+  {% else %}
+    <p class="empty">Nothing. No check in this run completed.</p>
+  {% endif %}
+
+  <h2>What was not tested</h2>
+  {% if report.coverage.not_tested %}
+    <ul class="plain">{% for line in report.coverage.not_tested %}<li class="mono">{{ line }}</li>{% endfor %}</ul>
+  {% else %}
+    <p>Nothing was left untested: every requested check completed.</p>
+  {% endif %}
+
+  <h2>Authorisation and scope</h2>
+  <dl class="kv">
+    <dt>Authorised by</dt><dd>{{ report.engagement.authoriser_name or "—" }}{% if report.engagement.authoriser_email %} &lt;{{ report.engagement.authoriser_email }}&gt;{% endif %}</dd>
+    <dt>Authorisation reference</dt><dd class="mono">{{ report.engagement.authorisation_ref or "—" }}</dd>
+    <dt>Authorised window</dt><dd class="mono">{{ report.engagement.not_before | ts }} → {{ report.engagement.not_after | ts }}</dd>
+    <dt>Verified hosts</dt><dd class="mono">{{ report.authorisation.verified_hosts | join(", ") or "none" }}</dd>
+    <dt>Excluded hosts</dt><dd class="mono">{{ report.authorisation.excluded_hosts | join(", ") or "none" }}</dd>
+    <dt>Rate ceiling</dt><dd class="mono">{{ report.engagement.max_requests_per_second }} requests/second</dd>
+    <dt>Profiles authorised</dt><dd class="mono">{{ report.engagement.allowed_profiles | join(", ") }}</dd>
+  </dl>
+  {% if report.authorisation.note %}<p class="note">{{ report.authorisation.note }}</p>{% endif %}
+
+  <h2>Findings</h2>
+  {% if report.findings %}
+    {% for finding in report.findings %}
+      <article class="finding">
+        <h3>
+          <span class="pill sev-{{ finding.severity }}">{{ finding.severity }}</span>
+          {{ finding.title }}
+        </h3>
+        <p class="where">
+          <span class="mono">{{ finding.asset.host }}{% if finding.asset.port %}:{{ finding.asset.port }}{% endif %}</span>
+          · {{ finding.category }} · {{ finding.confidence }} confidence · reported by {{ finding.source_scanner }}
+          · {{ finding.delta }} in this run · status {{ finding.status }}
+        </p>
+        {% set rem = finding.remediation or {} %}
+        <p><strong>{{ rem.get("summary", "No advisory is available for this finding yet.") }}</strong></p>
+        {% if rem.get("steps") %}
+          <ol>{% for step in rem.get("steps") %}<li>{{ step }}</li>{% endfor %}</ol>
+        {% endif %}
+        {% if rem.get("verification") %}
+          <p class="note"><strong>How to prove it is fixed:</strong> {{ rem.get("verification") }}</p>
+        {% endif %}
+        {% if rem.get("patch_available") is not none %}
+          <p class="where">Patch available: {{ "yes" if rem.get("patch_available") else "no" }}{% if rem.get("effort") %} · effort {{ rem.get("effort") }}{% endif %}{% if rem.get("risk_of_change") %} · risk of change {{ rem.get("risk_of_change") }}{% endif %}</p>
+        {% endif %}
+        {% if finding.cve_ids or finding.cwe_ids %}
+          <p class="where mono">
+            {% if finding.cve_ids %}CVE {{ finding.cve_ids | join(", ") }}{% endif %}
+            {% if finding.cwe_ids %}{% if finding.cve_ids %} · {% endif %}CWE {{ finding.cwe_ids | join(", ") }}{% endif %}
+          </p>
+        {% endif %}
+        {% if finding.evidence %}
+          <details><summary>Evidence</summary><pre>{{ finding.evidence | tojson(indent=2) }}</pre></details>
+        {% endif %}
+      </article>
+    {% endfor %}
+  {% else %}
+    <p class="empty">
+      No findings were reported by the checks that ran. Read the coverage statement above
+      before treating that as a clean result.
+    </p>
+  {% endif %}
+
+  <h2>Not observed in this run</h2>
+  {% if report.fixed %}
+    <table>
+      <thead><tr><th>Severity</th><th>Finding</th><th>Asset</th></tr></thead>
+      <tbody>
+        {% for finding in report.fixed %}
+          <tr>
+            <td><span class="pill sev-{{ finding.severity }}">{{ finding.severity }}</span></td>
+            <td>{{ finding.title }}</td>
+            <td class="mono">{{ finding.asset.host }}{% if finding.asset.port %}:{{ finding.asset.port }}{% endif %}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    <p class="where">Observed by the previous run and not by this one. A scanner seeing nothing is not proof of a fix; verify the remediation before closing these.</p>
+  {% else %}
+    <p class="empty">Nothing from the previous run is missing here.</p>
+  {% endif %}
+
+  <h2>Scope and limits of this assessment</h2>
+  <ul class="plain">
+    {% for line in report.limitations %}<li>{{ line }}</li>{% endfor %}
+  </ul>
+</main>
+<footer>
+  Generated by StarScan at {{ report.generated_at | ts }} for run <span class="mono">{{ report.run.id }}</span>.
+  Authorised use only: this report describes work performed within the scope recorded above.
+</footer>
+</body>
+</html>

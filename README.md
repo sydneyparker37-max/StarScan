@@ -31,6 +31,7 @@ lateral movement, no social engineering.
 | nmap wrapper: host discovery, port/service inventory, XML parser | `app/scanners/nmap.py` |
 | testssl.sh wrapper: protocol/cipher/certificate checks, JSON parser | `app/scanners/testssl.py` |
 | Server-rendered report pages (the same templates Phase 5 will print to PDF) | `app/templates/` |
+| Client-facing report whose coverage statement is derived from the run's own jobs | `app/report.py`, `app/templates/report.html` |
 
 ### Not built yet (by design)
 
@@ -210,7 +211,38 @@ engagement, and a separate `fixed` list for findings the previous run saw and
 this one did not. `fixed` here means "not observed": the finding keeps its own
 status until the remediation is verified.
 
-### 5. Findings, audit, kill switch
+### 5. The client report
+
+```bash
+curl -s localhost:8000/api/runs/<run-id>/report   # JSON
+# open http://localhost:8000/runs/<run-id>/report  # the printable page
+```
+
+The report opens with a coverage statement, not a findings table, because a
+findings list on its own says what was seen and never what was looked at. The
+coverage status is derived from that run's jobs at generation time, so it cannot
+be written by hand, and the document names what was tested, what was not and
+why, which profile was covered, and which authorised profiles were not run.
+
+| Coverage status | When | What the report tells the client |
+|---|---|---|
+| `complete` | every requested check succeeded | what ran, and that the findings are what those checks observed |
+| `partial` | a check failed or was refused, or the run was cancelled | which checks did not complete, and that their area is not tested rather than clean |
+| `blocked` | the scope gate refused every check | nothing reached the target; the report is not an assessment |
+| `not_run` | the run created no jobs | nothing was tested |
+| `in_progress` | checks are still queued or running | a snapshot, explicitly not a final result |
+
+Every report repeats the standing limits: no exploitation or credential
+attacks, no vulnerability matching yet, only the profiles listed as covered were
+run, and an absent finding is not proof that a weakness is absent. A lapsed
+target verification is noted too, since it changes what the client may rely on
+the report for.
+
+Coverage belongs to a run, not to an engagement: two runs with different
+profiles cover different things, so the deliverable is per run and the report
+names the profile it covers.
+
+### 6. Findings, audit, kill switch
 
 ```bash
 curl -s localhost:8000/api/findings?engagement_id=<id>&severity=high
@@ -365,6 +397,10 @@ Coverage highlights:
 * `test_worker_gate.py` — worker-side refusal after suspension, forged job
   payloads, post-scan host filtering, kill switch behaviour, idempotent jobs,
   cross-scanner dedupe and reopening of a fixed finding.
+* `test_report.py` — the coverage statement for every run state (complete,
+  partial, blocked, not run, in progress, cancelled), the authorised-but-not-run
+  profile gap, the absence-of-findings caveat, and both report endpoints over a
+  real run, including one whose scanner is missing.
 * `test_authorisation.py` — signed manual approval: the canonical statement,
   every edited field invalidating the signature, a signature from another key,
   malformed statements and keys, the policy ceiling on the signed term, and the
@@ -412,7 +448,9 @@ at scripts that emit real nmap XML and a real testssl.sh JSON report.
   refused at enqueue rather than silently producing no findings.
 * **No vulnerability matching yet.** nmap reports open services; it does not
   claim a version is vulnerable. That is Phase 3's job, and until then a clean
-  run means "nothing this phase looks for", not "nothing is wrong".
+  run means "nothing this phase looks for", not "nothing is wrong". The client
+  report's coverage statement states this, and refuses to call an incomplete run
+  complete.
 * **Nmap licensing.** nmap is installed from the distribution package
   (`apt-get install nmap`) and never vendored into this repository; its licence is
   not ours to redistribute with our own code. testssl.sh is fetched at deploy
