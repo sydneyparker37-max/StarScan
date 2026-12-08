@@ -21,7 +21,7 @@ lateral movement, no social engineering.
 |---|---|
 | Finding schema, assets, engagements, runs, audit log as real tables | `app/models.py`, `migrations/versions/` |
 | FastAPI app + worker, Postgres, Redis/RQ, Docker Compose | `app/main.py`, `app/api.py`, `app/jobs.py`, `app/worker.py`, `docker-compose.yml` |
-| Target verification: DNS TXT, well-known file, manual approval for IP/CIDR | `app/verify.py`, `app/services.py` |
+| Target verification: DNS TXT, well-known file, Ed25519-signed manual approval for IP/CIDR | `app/verify.py`, `app/authorisation.py`, `app/services.py` |
 | Engagement scope record (window, profiles, exclusions, rate ceiling, named authoriser) | `app/models.py` (`Engagement`), `app/services.py` |
 | `assert_in_scope` gate, called at three points | `app/scope.py`, `app/services.py`, `app/jobs.py` |
 | Append-only, hash-chained audit log, enforced by DB triggers | `app/audit.py`, initial migration |
@@ -57,11 +57,21 @@ docker compose up --build
 * `worker` — `python -m app.worker` (RQ)
 * `redis` — queue, not published to the host
 
-Then seed a reviewable demo (a loopback target approved the way the design doc
-requires for IP ranges, one engagement, one run):
+Manual IP/CIDR approval needs an authorising keypair: the private key stays with
+the authorising party, and the deployment gets only the public key.
 
 ```bash
-docker compose run --rm app python scripts/demo_seed.py
+docker compose run --rm -v "$PWD:/srv/starscan" app \
+  python scripts/authorisation.py keygen --private-key-file authorisation.key
+# paste the printed AUTHORISATION_PUBLIC_KEY line into .env, then:
+```
+
+Then seed a reviewable demo (a loopback target approved the way the design doc
+requires for IP ranges, one engagement, one run). The seed signs the authorisation
+with that private key; there is no demo bypass:
+
+```bash
+docker compose run --rm -v "$PWD:/srv/starscan" app python scripts/demo_seed.py
 ```
 
 ### Compose exit criteria
@@ -123,15 +133,36 @@ curl -sX POST localhost:8000/api/targets/<id>/verify -H "X-Operator-Token: $TOKE
 Verification lasts 90 days, and a failed re-check revokes it immediately.
 
 IPs and CIDR ranges cannot prove control by DNS, so they take the documented
-manual route — a signed authorisation reference plus a named administrator:
+manual route — a signed authorisation document plus an explicitly named
+approver. The document is an Ed25519 signature over a canonical statement that
+binds the target, the reference, the approving human and an expiry:
 
 ```bash
+# once, by the authorising party: the private key never leaves them
+python scripts/authorisation.py keygen --private-key-file authorisation.key
+# -> AUTHORISATION_PUBLIC_KEY="-----BEGIN PUBLIC KEY-----\n..."  (put it in .env)
+
+# per range they authorise
+python scripts/authorisation.py sign --private-key-file authorisation.key \
+  --kind cidr --host 10.0.0.0/24 --ref SIGNED-DOC-42 \
+  --approver "Grace Hopper" --expires-at 2026-12-31T00:00:00Z
+
 curl -sX POST localhost:8000/api/targets/<id>/approve -H "X-Operator-Token: $TOKEN" \
   -H 'content-type: application/json' \
-  -d '{"authorisation_ref":"SIGNED-DOC-42","authoriser_name":"Grace Hopper"}'
+  -d '{"authorisation_ref":"SIGNED-DOC-42","approver_name":"Grace Hopper",
+       "expires_at":"2026-12-31T00:00:00+00:00","signature":"<base64>"}'
 ```
 
-There is no bypass flag, not even for administrators.
+The server rebuilds the statement from the target and the request, verifies the
+signature against `AUTHORISATION_PUBLIC_KEY`, and only then marks the target
+verified. With no key configured the route is closed rather than open. There is
+no bypass flag, not even for administrators — and the operator token cannot
+produce a signature, so nobody can approve their own range.
+
+The signed term becomes the target's verification expiry and may not exceed
+`VERIFICATION_TTL_DAYS`. Rotating the public key instantly invalidates every
+approval signed with the old one; the gate re-verifies the stored statement on
+every read rather than trusting the row's state.
 
 ### 2. Open an engagement (the scope record)
 
@@ -226,6 +257,9 @@ Rules:
 | The name does not resolve at all | refused (`DNS_RESOLUTION_FAILED`) — an address nobody can name is an address nobody authorised |
 | Verified IP literal, but the resolver disagrees with it | refused |
 | One name, several addresses, one of them unauthorised | the whole name is refused |
+| Manual IP/CIDR approval whose signature no longer verifies (edited row, rotated key, or an approval recorded before this route existed) | refused (`TARGET_VERIFICATION_EXPIRED`) — `load_scope` re-checks the signed statement instead of trusting the stored state |
+| Signed document's expiry later than `VERIFICATION_TTL_DAYS` | refused at approval (`AUTHORISATION_TERM_TOO_LONG`) |
+| Manual approval for a domain | refused (`MANUAL_APPROVAL_NOT_APPLICABLE`) — domains prove control by DNS |
 
 The worker resolves *then* scans: the scanned command gets the validated address
 as its target, not the hostname. nmap is pointed straight at the address;
@@ -331,6 +365,11 @@ Coverage highlights:
 * `test_worker_gate.py` — worker-side refusal after suspension, forged job
   payloads, post-scan host filtering, kill switch behaviour, idempotent jobs,
   cross-scanner dedupe and reopening of a fixed finding.
+* `test_authorisation.py` — signed manual approval: the canonical statement,
+  every edited field invalidating the signature, a signature from another key,
+  malformed statements and keys, the policy ceiling on the signed term, and the
+  gate dropping a target whose proof was tampered with or signed by a key that
+  has since been rotated.
 * `test_resolution.py` — resolve-then-scan: normalisation, resolver failure,
   loopback/RFC1918/link-local/CGNAT/multicast answers without an authorised
   CIDR, an internal address that *is* authorised, one bad address among good
@@ -355,8 +394,12 @@ at scripts that emit real nmap XML and a real testssl.sh JSON report.
 * **Reads are unauthenticated** on the assumption that the app is bound to a
   trusted network. Per-user access control is Phase 6; until then do not expose
   port 8000 publicly.
-* **Single operator token.** Every write is audited with actor `operator`; there
-  is no per-user attribution yet.
+* **Single operator token.** Every write is audited with actor `operator`;
+  there is no per-user attribution yet. The manual IP/CIDR route is the one
+  exception that needs more than that token: it requires a signature from the
+  authoriser's private key, which this deployment does not hold. Key custody is
+  therefore a real control — if the operator also owns the signing key, the
+  second-party property is gone, so keep it with the client.
 * **`EXECUTION_MODE=inline`** trades queue durability for simplicity. Use
   `redis` when more than one person relies on the results.
 * **The RQ transport is not exercised by the test suite** (no Redis in CI): tests

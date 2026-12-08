@@ -25,6 +25,8 @@ RUN pip install . \
 
 COPY migrations ./migrations
 COPY alembic.ini ./
+# The authorisation keygen/sign tool and the demo seed are documented commands.
+COPY scripts ./scripts
 
 # Non-root: the app never needs to write to its own image.
 RUN useradd --create-home --uid 10001 starscan \

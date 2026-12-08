@@ -12,7 +12,11 @@ TEST_DATABASE_URL.
 from __future__ import annotations
 
 import os
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_URL = "postgresql+psycopg://starscan:starscan@127.0.0.1:5432/starscan_test"
@@ -25,6 +29,20 @@ os.environ["EXECUTION_MODE"] = "redis"
 # and the "queue is down" behaviour is itself asserted.
 os.environ["REDIS_URL"] = "redis://127.0.0.1:6399/0"
 os.environ["VERIFICATION_TTL_DAYS"] = "90"
+
+# The suite stands in for the authorising party: it holds a private key that the
+# deployment under test is never configured with. Tests that must fail use a
+# second key, or edit the statement after signing it.
+AUTHORISATION_PRIVATE_KEY = Ed25519PrivateKey.generate()
+AUTHORISATION_PUBLIC_KEY_PEM = (
+    AUTHORISATION_PRIVATE_KEY.public_key()
+    .public_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PublicFormat.SubjectPublicKeyInfo,
+    )
+    .decode("ascii")
+)
+os.environ["AUTHORISATION_PUBLIC_KEY"] = AUTHORISATION_PUBLIC_KEY_PEM
 
 import pytest  # noqa: E402
 from alembic import command  # noqa: E402
@@ -171,6 +189,66 @@ cat > "$out" <<'JSON'
 ]
 JSON
 '''
+
+
+def signed_approval(
+    *,
+    kind: str,
+    host: str,
+    authorisation_ref: str = "SIGNED-DOC-42",
+    approver_name: str = "Grace Hopper",
+    expires_at: datetime | None = None,
+    private_key: Ed25519PrivateKey | None = None,
+) -> dict:
+    """Build the approve payload an authorising party would send."""
+
+    from app.authorisation import canonical_statement, normalise_expiry, sign_statement
+
+    expiry = normalise_expiry(
+        expires_at or datetime.now(timezone.utc) + timedelta(days=30)
+    )
+    statement = canonical_statement(
+        target_kind=kind,
+        host=host,
+        authorisation_ref=authorisation_ref,
+        approver_name=approver_name,
+        expires_at=expiry,
+    )
+    return {
+        "authorisation_ref": authorisation_ref,
+        "approver_name": approver_name,
+        "expires_at": expiry.isoformat(),
+        "signature": sign_statement(statement, private_key or AUTHORISATION_PRIVATE_KEY),
+    }
+
+
+@pytest.fixture
+def approval():
+    return signed_approval
+
+
+@pytest.fixture
+def authorisation_private_key():
+    return AUTHORISATION_PRIVATE_KEY
+
+
+@pytest.fixture
+def authorisation_public_key() -> str:
+    return AUTHORISATION_PUBLIC_KEY_PEM
+
+
+def rekey() -> str:
+    """A different authoriser's public key, for rotation and forgery cases."""
+
+    return (
+        Ed25519PrivateKey.generate()
+        .public_key()
+        .public_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PublicFormat.SubjectPublicKeyInfo,
+        )
+        .decode("ascii")
+    )
 
 
 def _write_script(path: Path, body: str) -> Path:

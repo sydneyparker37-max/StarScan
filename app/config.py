@@ -29,6 +29,12 @@ class Settings(BaseSettings):
     verification_ttl_days: int = 90
     verify_http_timeout_seconds: float = 10.0
 
+    # Manual route for IP/CIDR targets: the authoriser's Ed25519 *public* key.
+    # Empty closes the route rather than accepting an unchecked signature, and
+    # the private key is never configured here - producing an approval must
+    # require a secret this deployment does not hold.
+    authorisation_public_key: str = ""
+
     # Hard default applied to every engagement unless explicitly raised.
     default_max_requests_per_second: int = 2
 

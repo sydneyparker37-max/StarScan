@@ -49,6 +49,8 @@ services:
       NMAP_BINARY: ${NMAP_BINARY:-nmap}
       TESTSSL_BINARY: ${TESTSSL_BINARY:-testssl.sh}
       SCANNER_TIMEOUT_SECONDS: ${SCANNER_TIMEOUT_SECONDS:-900}
+      # The authoriser's public key. Empty closes the manual IP/CIDR route.
+      AUTHORISATION_PUBLIC_KEY: ${AUTHORISATION_PUBLIC_KEY:-}
     ports:
       - "${APP_PORT:-8000}:8000"
     depends_on:
@@ -74,6 +76,8 @@ services:
       NMAP_BINARY: ${NMAP_BINARY:-nmap}
       TESTSSL_BINARY: ${TESTSSL_BINARY:-testssl.sh}
       SCANNER_TIMEOUT_SECONDS: ${SCANNER_TIMEOUT_SECONDS:-900}
+      # The worker reads the scope record, so it needs the same key as the API.
+      AUTHORISATION_PUBLIC_KEY: ${AUTHORISATION_PUBLIC_KEY:-}
     depends_on:
       migrate:
         condition: service_completed_successfully

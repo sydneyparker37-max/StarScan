@@ -101,6 +101,10 @@ class Target(Base):
     # Manual route for IP ranges: signed authorisation document + named admin.
     authorisation_ref: Mapped[str | None] = mapped_column(String(255))
     approved_by: Mapped[str | None] = mapped_column(String(255))
+    # The exact signed statement and its detached signature. Kept so the gate
+    # can re-verify the proof on every read instead of trusting a boolean.
+    authorisation_statement: Mapped[str | None] = mapped_column(Text)
+    authorisation_signature: Mapped[str | None] = mapped_column(Text)
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False

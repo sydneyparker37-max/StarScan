@@ -7,6 +7,7 @@ in the worker, and the refusal is in the audit log).
 
 from __future__ import annotations
 
+import base64
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -186,27 +187,157 @@ def test_ip_target_cannot_be_verified_by_dns(verifying_client, auth):
     assert attempt.json()["detail"]["code"] == "MANUAL_APPROVAL_REQUIRED"
 
 
-def test_manual_approval_records_the_named_human(verifying_client, auth, session):
+def test_manual_approval_needs_a_signed_statement(verifying_client, auth):
+    """The old payload - a reference and a name - is not an authorisation."""
+
     response = verifying_client.post(
         "/api/targets", json={"kind": "cidr", "host": "10.0.0.0/24"}, headers=auth
     )
     target_id = response.json()["target"]["id"]
-    approval = verifying_client.post(
+    attempt = verifying_client.post(
         f"/api/targets/{target_id}/approve",
         json={"authorisation_ref": "SIGNED-DOC-42", "authoriser_name": "Grace Hopper"},
         headers=auth,
     )
-    assert approval.status_code == 200, approval.text
-    target = approval.json()["target"]
+    assert attempt.status_code == 422, attempt.text
+    assert (
+        verifying_client.get(f"/api/targets/{target_id}").json()["target"]["state"]
+        == "pending_verification"
+    )
+
+
+def test_manual_approval_records_the_signed_statement(
+    verifying_client, auth, session, approval
+):
+    response = verifying_client.post(
+        "/api/targets", json={"kind": "cidr", "host": "10.0.0.0/24"}, headers=auth
+    )
+    target_id = response.json()["target"]["id"]
+    payload = approval(kind="cidr", host="10.0.0.0/24")
+
+    approved = verifying_client.post(
+        f"/api/targets/{target_id}/approve", json=payload, headers=auth
+    )
+    assert approved.status_code == 200, approved.text
+    target = approved.json()["target"]
     assert target["state"] == "verified"
     assert target["verification_method"] == "manual"
+    # The approving human comes from the signed document, not the request body.
     assert target["approved_by"] == "Grace Hopper"
+    assert datetime.fromisoformat(target["verification_expires_at"]) == datetime.fromisoformat(
+        payload["expires_at"]
+    )
 
     entries = session.execute(
         select(AuditLog).where(AuditLog.action == "target_manually_approved")
     ).scalars().all()
     assert len(entries) == 1
     assert entries[0].detail["authorisation_ref"] == "SIGNED-DOC-42"
+    assert entries[0].detail["approver_name"] == "Grace Hopper"
+    assert entries[0].detail["signature_verified"] is True
+    assert entries[0].detail["statement_sha256"]
+    assert "10.0.0.0/24" in entries[0].detail["statement"]
+
+
+def test_a_forged_manual_approval_is_refused_and_audited(
+    verifying_client, auth, session, approval
+):
+    response = verifying_client.post(
+        "/api/targets", json={"kind": "cidr", "host": "10.0.0.0/24"}, headers=auth
+    )
+    target_id = response.json()["target"]["id"]
+    payload = approval(kind="cidr", host="10.0.0.0/24")
+    payload["signature"] = base64.b64encode(b"\x00" * 64).decode()
+
+    attempt = verifying_client.post(
+        f"/api/targets/{target_id}/approve", json=payload, headers=auth
+    )
+    assert attempt.status_code == 403, attempt.text
+    assert attempt.json()["detail"]["code"] == "AUTHORISATION_SIGNATURE_INVALID"
+    assert (
+        verifying_client.get(f"/api/targets/{target_id}").json()["target"]["state"]
+        == "pending_verification"
+    )
+
+    assert session.execute(
+        select(AuditLog).where(AuditLog.action == "target_manually_approved")
+    ).scalars().all() == []
+    refused = session.execute(
+        select(AuditLog).where(AuditLog.action == "target_manual_approval_refused")
+    ).scalars().all()
+    assert refused[0].detail["code"] == "AUTHORISATION_SIGNATURE_INVALID"
+
+
+def test_a_document_for_another_range_cannot_approve_this_target(
+    verifying_client, auth, approval
+):
+    response = verifying_client.post(
+        "/api/targets", json={"kind": "cidr", "host": "10.1.0.0/24"}, headers=auth
+    )
+    target_id = response.json()["target"]["id"]
+    payload = approval(kind="cidr", host="10.0.0.0/24")
+
+    attempt = verifying_client.post(
+        f"/api/targets/{target_id}/approve", json=payload, headers=auth
+    )
+    assert attempt.status_code == 403, attempt.text
+    assert attempt.json()["detail"]["code"] == "AUTHORISATION_SIGNATURE_INVALID"
+
+
+def test_manual_approval_cannot_extend_past_the_policy_window(
+    verifying_client, auth, approval
+):
+    response = verifying_client.post(
+        "/api/targets", json={"kind": "cidr", "host": "10.0.0.0/24"}, headers=auth
+    )
+    target_id = response.json()["target"]["id"]
+    payload = approval(
+        kind="cidr",
+        host="10.0.0.0/24",
+        expires_at=datetime.now(timezone.utc) + timedelta(days=120),
+    )
+
+    attempt = verifying_client.post(
+        f"/api/targets/{target_id}/approve", json=payload, headers=auth
+    )
+    assert attempt.status_code == 409, attempt.text
+    assert attempt.json()["detail"]["code"] == "AUTHORISATION_TERM_TOO_LONG"
+
+
+def test_manual_approval_is_not_for_domains(verifying_client, auth, approval):
+    target_id = verifying_client.post(
+        "/api/targets", json={"kind": "domain", "host": "example.com"}, headers=auth
+    ).json()["target"]["id"]
+
+    attempt = verifying_client.post(
+        f"/api/targets/{target_id}/approve",
+        json=approval(kind="ip", host="10.0.0.5"),
+        headers=auth,
+    )
+    assert attempt.status_code == 409, attempt.text
+    assert attempt.json()["detail"]["code"] == "MANUAL_APPROVAL_NOT_APPLICABLE"
+
+
+def test_a_signed_approval_is_what_lets_the_run_be_enqueued(
+    verifying_client, auth, approval, queue
+):
+    target_id = verifying_client.post(
+        "/api/targets", json={"kind": "ip", "host": "10.0.0.5"}, headers=auth
+    ).json()["target"]["id"]
+    approved = verifying_client.post(
+        f"/api/targets/{target_id}/approve",
+        json=approval(kind="ip", host="10.0.0.5"),
+        headers=auth,
+    )
+    assert approved.status_code == 200, approved.text
+
+    engagement_id = create_engagement(verifying_client, auth, [target_id])
+    verifying_client.post(f"/api/engagements/{engagement_id}/activate", headers=auth)
+    created = verifying_client.post(
+        f"/api/engagements/{engagement_id}/runs", json={"profile": "discovery"}, headers=auth
+    )
+    assert created.status_code == 201, created.text
+    assert len(created.json()["run"]["jobs"]) == 1
 
 
 # --------------------------------------------------------------------------- #

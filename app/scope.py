@@ -26,7 +26,9 @@ from typing import Iterable, Sequence
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.enums import EngagementState, Profile, TargetState
+from app.authorisation import AuthorisationError, verify_signed_statement
+from app.config import get_settings
+from app.enums import EngagementState, Profile, TargetState, VerificationMethod
 from app.models import Engagement, EngagementTarget, Target
 
 
@@ -436,6 +438,29 @@ def pin_resolved_address(
     return sorted(checked, key=lambda value: (ip_address(value).version, ip_address(value)))[0]
 
 
+def _manual_proof_expiry(target: Target, host: str) -> datetime | None:
+    """Re-verify a manual approval's signed statement; ``None`` means it fails.
+
+    The row is evidence, not authority. Checking the signature again on every
+    read is what makes key rotation, an edited record, or a pre-upgrade
+    self-asserted approval stop counting instead of being trusted forever.
+    """
+
+    statement_text = target.authorisation_statement or ""
+    signature = target.authorisation_signature or ""
+    if not statement_text or not signature:
+        return None
+    try:
+        statement = verify_signed_statement(
+            statement_text, signature, get_settings().authorisation_public_key
+        )
+    except AuthorisationError:
+        return None
+    if statement.target_kind != target.kind.value or statement.host != host:
+        return None
+    return statement.expires_at
+
+
 def load_scope(session: Session, engagement_id: uuid.UUID) -> EngagementScope:
     """Read the engagement and its currently-verified targets into a snapshot."""
 
@@ -454,10 +479,13 @@ def load_scope(session: Session, engagement_id: uuid.UUID) -> EngagementScope:
     expired: set[str] = set()
     for target in rows:
         host = normalise_host(target.host)
+        expiry = target.verification_expires_at
+        if target.verification_method == VerificationMethod.MANUAL:
+            expiry = _manual_proof_expiry(target, host)
         if (
             target.state == TargetState.VERIFIED
-            and target.verification_expires_at is not None
-            and _now(target.verification_expires_at) > now
+            and expiry is not None
+            and _now(expiry) > now
         ):
             verified.add(host)
         elif target.state in (TargetState.VERIFIED, TargetState.EXPIRED):

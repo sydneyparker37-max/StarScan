@@ -7,8 +7,11 @@ Two mechanisms for domains, both standard practice:
   token.
 
 IPs and CIDR ranges have no DNS to abuse, so they go through a signed
-authorisation document plus an explicit, named administrator approval. That is a
-human decision recorded in the audit log - not a bypass flag.
+authorisation document plus an explicit, named administrator approval. The
+signature is Ed25519 over a canonical statement (see ``app.authorisation``) and
+is verified against the authoriser's public key, so the approval is a second
+party's decision recorded in the audit log - not a bypass flag, and not a string
+the operator can type for themselves.
 
 Every check is injected with its resolver / HTTP client so it can be tested
 without touching the network, and so failures are reported rather than thrown.
@@ -254,8 +257,10 @@ def challenge_for(target: Target) -> dict:
             {
                 "method": VerificationMethod.MANUAL.value,
                 "instructions": (
-                    "Email or upload a signed authorisation document to the administrator, "
-                    "then an administrator approves this target with its reference number."
+                    "Ask the authorising party to sign the canonical statement for this "
+                    "target (scripts/authorisation.py sign) with their Ed25519 private key, "
+                    "then POST that statement's signature, reference, approver and expiry "
+                    "to /api/targets/<id>/approve. The deployment holds only their public key."
                 ),
             }
         ],

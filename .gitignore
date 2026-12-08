@@ -10,3 +10,5 @@ build/
 *.egg-info/
 .pgdata/
 *.log
+# The authorising party's private key: never committed.
+authorisation.key

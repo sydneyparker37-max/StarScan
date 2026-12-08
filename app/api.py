@@ -65,10 +65,19 @@ class TargetCreate(BaseModel):
 
 
 class ManualApproval(BaseModel):
+    """A signed authorisation document, not a self-declared reference.
+
+    ``signature`` is the authoriser's detached Ed25519 signature over the
+    canonical statement for this target and ``expires_at``; the server rebuilds
+    that statement itself and verifies the signature against the configured
+    public key, so the reference and the name are claims the signature covers.
+    """
+
     model_config = ConfigDict(extra="forbid")
     authorisation_ref: str
-    authoriser_name: str
-    ttl_days: int | None = Field(default=None, ge=1, le=365)
+    approver_name: str
+    expires_at: datetime
+    signature: str
 
 
 class EngagementCreate(BaseModel):
@@ -344,8 +353,9 @@ def approve_target_endpoint(
             target=target,
             actor=actor,
             authorisation_ref=payload.authorisation_ref,
-            authoriser_name=payload.authoriser_name,
-            ttl_days=payload.ttl_days,
+            approver_name=payload.approver_name,
+            expires_at=payload.expires_at,
+            signature=payload.signature,
         )
     except ServiceError as exc:
         raise _handle(exc) from exc

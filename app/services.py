@@ -14,6 +14,12 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.audit import append_audit
+from app.authorisation import (
+    AuthorisationError,
+    canonical_statement,
+    normalise_expiry,
+    verify_signed_statement,
+)
 from app.config import get_settings
 from app.enums import (
     EngagementState,
@@ -32,7 +38,6 @@ from app.verify import (
     apply_outcome,
     challenge_for,
     generate_token,
-    verification_expiry,
     verify_domain,
 )
 
@@ -54,6 +59,12 @@ class NotFound(ServiceError):
 
 class KillSwitchEngaged(ServiceError):
     status_code = 409
+
+
+class AuthorisationRefused(ServiceError):
+    """A manual authorisation that did not prove what it claimed."""
+
+    status_code = 403
 
 
 class QueueUnavailable(ServiceError):
@@ -121,7 +132,7 @@ def run_verification(
     if target.kind != TargetKind.DOMAIN:
         raise ServiceError(
             "MANUAL_APPROVAL_REQUIRED",
-            "IP and CIDR targets are verified by a signed authorisation document and an "
+            "IP and CIDR targets are verified by a signed authorisation statement and an "
             "administrator approval, not by DNS or a hosted file",
         )
     if not target.verification_token:
@@ -154,25 +165,99 @@ def approve_target_manually(
     target: Target,
     actor: str,
     authorisation_ref: str,
-    authoriser_name: str,
+    approver_name: str,
+    expires_at: datetime,
+    signature: str,
     ttl_days: int | None = None,
     now: datetime | None = None,
 ) -> Target:
-    """The explicit human decision that covers hosts with no DNS to prove."""
+    """The explicit human decision that covers hosts with no DNS to prove.
+
+    Everything here is checked rather than recorded: the statement is rebuilt
+    from the target, the expiry and the signed identity, the detached signature
+    is verified against the authoriser's configured public key, and only then
+    does the target become verified. The operator's token cannot substitute for
+    that signature, which is the whole point - an operator can no longer approve
+    their own range.
+    """
 
     moment = now or _now()
-    if not authorisation_ref.strip() or not authoriser_name.strip():
+    if target.kind not in (TargetKind.IP, TargetKind.CIDR):
+        raise ServiceError(
+            "MANUAL_APPROVAL_NOT_APPLICABLE",
+            "Only IP and CIDR targets take the manual route; domains prove control by "
+            "DNS TXT or a well-known file",
+        )
+    if not authorisation_ref.strip() or not approver_name.strip() or not signature.strip():
         raise ServiceError(
             "AUTHORISATION_REQUIRED",
-            "A manual approval needs a signed authorisation reference and the approving name",
+            "A manual approval needs the signed statement, its signature and the "
+            "authorisation reference it names",
+        )
+
+    document_expiry = normalise_expiry(expires_at)
+    if document_expiry <= moment:
+        raise ServiceError(
+            "AUTHORISATION_EXPIRED",
+            "The signed authorisation document has already expired",
+        )
+    ceiling = moment + timedelta(
+        days=get_settings().verification_ttl_days if ttl_days is None else ttl_days
+    )
+    if document_expiry > ceiling:
+        raise ServiceError(
+            "AUTHORISATION_TERM_TOO_LONG",
+            "The signed authorisation may not extend past the verification policy window "
+            f"({ceiling.isoformat()})",
+        )
+
+    statement = canonical_statement(
+        target_kind=target.kind.value,
+        host=normalise_host(target.host),
+        authorisation_ref=authorisation_ref,
+        approver_name=approver_name,
+        expires_at=document_expiry,
+    )
+    try:
+        verified = verify_signed_statement(
+            statement, signature, get_settings().authorisation_public_key
+        )
+    except AuthorisationError as exc:
+        refused = AuthorisationRefused(exc.code, exc.message) if exc.code in {
+            "AUTHORISATION_SIGNATURE_INVALID",
+            "AUTHORISATION_STATEMENT_INVALID",
+        } else ServiceError(exc.code, exc.message)
+        append_audit(
+            session,
+            actor=actor,
+            action="target_manual_approval_refused",
+            object_type="target",
+            object_id=str(target.id),
+            detail={
+                "host": target.host,
+                "authorisation_ref": authorisation_ref.strip(),
+                "approver_name": approver_name.strip(),
+                "code": exc.code,
+                "reason": exc.message,
+            },
+            now=moment,
+        )
+        raise refused from exc
+
+    if verified.host != normalise_host(target.host) or verified.target_kind != target.kind.value:
+        raise AuthorisationRefused(
+            "AUTHORISATION_TARGET_MISMATCH",
+            "The signed statement authorises a different target",
         )
 
     target.state = TargetState.VERIFIED
     target.verification_method = VerificationMethod.MANUAL
-    target.authorisation_ref = authorisation_ref.strip()
-    target.approved_by = authoriser_name.strip()
+    target.authorisation_ref = verified.authorisation_ref
+    target.approved_by = verified.approver_name
+    target.authorisation_statement = verified.text
+    target.authorisation_signature = signature.strip()
     target.verified_at = moment
-    target.verification_expires_at = verification_expiry(moment, ttl_days)
+    target.verification_expires_at = verified.expires_at
     target.last_checked_at = moment
     target.failure_reason = None
     append_audit(
@@ -183,9 +268,13 @@ def approve_target_manually(
         object_id=str(target.id),
         detail={
             "host": target.host,
+            "kind": target.kind.value,
             "authorisation_ref": target.authorisation_ref,
-            "authoriser_name": target.approved_by,
+            "approver_name": target.approved_by,
             "expires_at": target.verification_expires_at.isoformat(),
+            "statement": verified.text,
+            "statement_sha256": verified.digest,
+            "signature_verified": True,
         },
         now=moment,
     )
