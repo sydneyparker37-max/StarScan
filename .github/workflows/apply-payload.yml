@@ -1,0 +1,26 @@
+name: apply-payload
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Apply the patch
+        run: |
+          set -euo pipefail
+          cat .payload/part*.txt | grep -v '^# starscan-chunk' | tr -d '\n' | base64 -d | xz -d > /tmp/payload.patch
+          git apply --stat /tmp/payload.patch
+          git apply /tmp/payload.patch
+          git config user.name "starscan-payload"
+          git config user.email "payload@starscan.invalid"
+          git add -A
+          git commit -m "Require a signed statement for manual IP/CIDR approval"
+          git push
