@@ -32,6 +32,7 @@ lateral movement, no social engineering.
 | testssl.sh wrapper: protocol/cipher/certificate checks, JSON parser | `app/scanners/testssl.py` |
 | Server-rendered report pages (the same templates Phase 5 will print to PDF) | `app/templates/` |
 | Client-facing report whose coverage statement is derived from the run's own jobs | `app/report.py`, `app/templates/report.html` |
+| Per-engagement rate ceiling: shared token bucket and concurrency cap, held around every scanner process | `app/ratelimit.py`, `app/jobs.py`, `app/scanners/process.py` |
 
 ### Not built yet (by design)
 
@@ -300,8 +301,15 @@ hostname for SNI and the certificate checks. The completion audit record carries
 `resolved_addresses` and `pinned_address` so an operator can see what was
 checked and where the traffic went.
 
-Rate ceiling (`max_requests_per_second`) is applied by the runner from the
-engagement into every `Plan`; scanners cannot raise it.
+Rate ceiling (`max_requests_per_second`) is a promise for the whole engagement,
+not for each job. Before a scanner process starts, the runner waits for a token
+from a bucket keyed by `engagement_id` in Redis, and holds one of at most
+`MAX_CONCURRENT_SCANS_PER_ENGAGEMENT` slots for that engagement. Each process is
+given `ceiling // cap` as its own rate, so two workers add capacity without
+adding traffic. The default cap is 2, and it can never exceed the ceiling.
+Waiting for a token or a slot honours the kill switch, and a slot lease expires
+if its worker dies. In `inline` mode, or if Redis is unreachable, the limiter is
+process-local; see the limitations below. Scanners cannot raise the ceiling.
 
 ---
 
@@ -316,9 +324,10 @@ engagement into every `Plan`; scanners cannot raise it.
 Both wrappers are unprivileged (`-sT` connect scan, no raw sockets), build their
 argv as a list with no shell anywhere, run with a scrubbed environment, are
 killed as a process group on timeout, and store nothing when they fail. The rate
-ceiling is the engagement's: it arrives in `Plan.max_requests_per_second` and
-becomes nmap's `--max-rate`. testssl.sh is sequential, so that ceiling is an
-upper bound it cannot exceed rather than a target it paces towards.
+ceiling is the engagement's: it arrives in `Plan.max_requests_per_second` as
+this process's share (`ceiling // concurrency cap`) and becomes nmap's
+`--max-rate`. testssl.sh is sequential, so that ceiling is an upper bound it
+cannot exceed rather than a target it paces towards.
 
 What nmap results become findings (everything else is inventory or another
 phase's job):
@@ -419,6 +428,10 @@ Coverage highlights:
   attribution, the engagement rate ceiling reaching `--max-rate`, a missing
   binary, a killed timeout, and proof that the gate runs before any process is
   started.
+* `test_ratelimit.py` — the ceiling divided across the concurrency cap for every
+  rate/cap pair, the local bucket's pacing and abort, the slot cap and its
+  release on failure, the engagement-scoped Redis keys, the Redis-down fallback,
+  and the process runner taking and releasing a slot around a real process.
 
 The scanner tests never open a socket: `tests/conftest.py` points both wrappers
 at scripts that emit real nmap XML and a real testssl.sh JSON report.
@@ -438,6 +451,10 @@ at scripts that emit real nmap XML and a real testssl.sh JSON report.
   second-party property is gone, so keep it with the client.
 * **`EXECUTION_MODE=inline`** trades queue durability for simplicity. Use
   `redis` when more than one person relies on the results.
+* **The rate ceiling is shared through Redis.** In `inline` mode, or when Redis
+  is unreachable, the token bucket and the concurrency cap live in one process.
+  The ceiling then holds only while that process is the only one scanning. In
+  `redis` mode it holds across workers, which is the supported deployment.
 * **The RQ transport is not exercised by the test suite** (no Redis in CI): tests
   call the same `run_scan_job`/`execute_job` function the worker calls. The
   enqueue outage path is tested; `docker compose up` is what proves the RQ hop.

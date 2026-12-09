@@ -31,6 +31,7 @@ from typing import Callable
 
 from app.config import get_settings
 from app.enums import Category, Confidence, Profile, Severity
+from app.ratelimit import EngagementLimiter
 from app.scanners.base import Asset, Plan, RawFinding, RawResult, Scanner
 from app.scanners.process import (
     ScannerFailed,
@@ -203,7 +204,13 @@ class NmapScanner(Scanner):
 
     # -- execution -------------------------------------------------------- #
 
-    def run(self, plan: Plan, *, should_abort: Callable[[], bool] | None = None) -> RawResult:
+    def run(
+        self,
+        plan: Plan,
+        *,
+        should_abort: Callable[[], bool] | None = None,
+        limiter: EngagementLimiter | None = None,
+    ) -> RawResult:
         settings = get_settings()
         if not self.available():
             raise ScannerUnavailable(f"nmap is not installed (configured: {settings.nmap_binary!r})")
@@ -218,6 +225,7 @@ class NmapScanner(Scanner):
                 timeout=timeout,
                 max_output_bytes=getattr(settings, "scanner_max_output_bytes", 8_000_000),
                 should_abort=should_abort,
+                limiter=limiter,
             )
         except ScannerTimeout as exc:
             raise ScannerTimeout(f"nmap: {exc}") from exc

@@ -38,6 +38,13 @@ class Settings(BaseSettings):
     # Hard default applied to every engagement unless explicitly raised.
     default_max_requests_per_second: int = 2
 
+    # The ceiling is enforced for the whole engagement, not for each job. No more
+    # than this many scanner processes run for one engagement at a time, and each
+    # process gets ceiling // this as its own --max-rate. The cap is clamped to
+    # the engagement's ceiling, so more processes than requests/second is never
+    # allowed.
+    max_concurrent_scans_per_engagement: int = 2
+
     # Scanner binaries (Phase 2). A bare name is looked up on PATH; a path is
     # used as given, which is how the container image pins testssl.sh.
     nmap_binary: str = "nmap"

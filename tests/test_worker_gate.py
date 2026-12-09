@@ -350,7 +350,7 @@ def test_the_kill_switch_stops_a_scan_that_is_already_running(
     engagement, _ = fixture_rows
 
     class SlowScanner(StubScanner):
-        def run(self, plan, *, should_abort=None):
+        def run(self, plan, *, should_abort=None, limiter=None):
             result = run_tool(
                 ["sleep", "30"], timeout=60, should_abort=should_abort, poll_interval=0.05
             )

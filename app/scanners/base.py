@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from typing import Callable, Sequence
 
 from app.enums import Category, Confidence, Profile, Severity
+from app.ratelimit import EngagementLimiter
 
 
 @dataclass(frozen=True)
@@ -97,8 +98,15 @@ class Scanner:
         raise NotImplementedError
 
     def run(
-        self, plan: Plan, *, should_abort: Callable[[], bool] | None = None
+        self,
+        plan: Plan,
+        *,
+        should_abort: Callable[[], bool] | None = None,
+        limiter: EngagementLimiter | None = None,
     ) -> RawResult:
+        """Run the tool. ``limiter`` enforces the engagement's ceiling around
+        the process; a wrapper that starts no process may ignore it."""
+
         raise NotImplementedError
 
     def parse(self, raw: RawResult) -> list[RawFinding]:

@@ -24,6 +24,7 @@ from app.killswitch import read_kill_switch
 from app.models import Finding, FindingObservation, ScanJob, ScanRun
 from app.normalise import normalise, normalise_host
 from app.pipeline import merge_finding, upsert_asset
+from app.ratelimit import build_limiter
 from app.scanners import get_scanner
 from app.scanners.base import Asset
 from app.resolution import resolve_addresses
@@ -238,18 +239,23 @@ def execute_job(session: Session, job_id: uuid.UUID) -> None:
     # Enforcement point 2b: the switch is re-read while the tool runs, so an
     # operator who engages it mid-scan stops that scan rather than the next one.
     probe = kill_switch_probe()
+    # The ceiling belongs to the engagement, not to this job: the limiter is
+    # keyed by engagement_id, so every worker shares one bucket and one slot set.
+    limiter = build_limiter(job.engagement_id, scope.max_requests_per_second)
     try:
         plan = scanner.preflight(
             Asset(host=job.host, port=job.port, service=job.service), job.profile
         )
-        # The rate ceiling is applied at the wrapper, from the engagement, and
-        # so is the address: the scanner never resolves the name itself.
+        # The address comes from the gate. The rate is this process's share of
+        # the engagement ceiling (ceiling // concurrency cap), so a second worker
+        # adds capacity without adding traffic. The scanner never resolves the
+        # name itself.
         plan = replace(
             plan,
-            max_requests_per_second=scope.max_requests_per_second,
+            max_requests_per_second=limiter.ceiling.per_process_rate,
             pinned_address=pinned,
         )
-        raw = scanner.run(plan, should_abort=probe)
+        raw = scanner.run(plan, should_abort=probe, limiter=limiter)
         raw_findings = scanner.parse(raw)
     except ScannerAborted as exc:
         # A partial scan is not a result: store nothing, and close the run as
@@ -361,6 +367,9 @@ def execute_job(session: Session, job_id: uuid.UUID) -> None:
             "pinned_address": pinned,
             "findings_stored": stored,
             "findings_discarded": sum(1 for f in raw_findings) - stored,
+            "rate_ceiling": scope.max_requests_per_second,
+            "per_process_rate": plan.max_requests_per_second,
+            "concurrency_cap": limiter.ceiling.max_concurrent,
         },
         now=finished,
     )

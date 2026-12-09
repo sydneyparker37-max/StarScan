@@ -10,6 +10,7 @@ from __future__ import annotations
 from typing import Callable
 
 from app.enums import Category, Confidence, Profile, Severity
+from app.ratelimit import EngagementLimiter
 from app.scanners.base import Asset, Plan, RawFinding, RawResult, Scanner
 
 STUB_REMEDIATION = {
@@ -44,8 +45,15 @@ class StubScanner(Scanner):
             notes="Stub scanner: records reachability of the pipeline, not of the host.",
         )
 
-    def run(self, plan: Plan, *, should_abort: Callable[[], bool] | None = None) -> RawResult:
-        # Nothing is sent anywhere, so there is nothing to interrupt.
+    def run(
+        self,
+        plan: Plan,
+        *,
+        should_abort: Callable[[], bool] | None = None,
+        limiter: EngagementLimiter | None = None,
+    ) -> RawResult:
+        # Nothing is sent anywhere, so there is nothing to interrupt and no
+        # process to pace.
         return RawResult(
             scanner=self.name,
             plan=plan,

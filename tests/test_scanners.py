@@ -26,7 +26,7 @@ from app.enums import (
     TargetState,
 )
 from app.jobs import execute_job
-from app.models import Engagement, EngagementTarget, Finding, ScanJob, Target
+from app.models import AuditLog, Engagement, EngagementTarget, Finding, ScanJob, Target
 from app.scanners import PROFILE_SCANNERS, scanners_for_profile
 from app.scanners.base import Asset, Plan, RawResult
 from app.scanners.nmap import NmapScanner, parse_nmap_xml
@@ -478,6 +478,26 @@ def test_a_discovery_job_stores_the_nmap_inventory_finding(session, engagement):
     assert finding.source_scanner == "nmap"
     assert finding.title == "Host responds to discovery"
     assert finding.severity_effective == Severity.INFO
+
+
+def test_the_worker_gives_each_process_its_share_of_the_engagement_ceiling(
+    session, engagement
+):
+    """The ceiling is per engagement: two jobs at 7 req/s must not mean 14."""
+
+    result = create_run(session, engagement=engagement, profile=Profile.DISCOVERY, actor="operator")
+    job = first_job(session, result.run)
+    execute_job(session, job.id)
+    session.flush()
+
+    assert job.state == JobState.SUCCEEDED
+    completed = session.execute(
+        select(AuditLog).where(AuditLog.action == "scan_job_completed")
+    ).scalars().all()
+    detail = completed[-1].detail
+    assert detail["rate_ceiling"] == 7
+    assert detail["concurrency_cap"] == 2
+    assert detail["per_process_rate"] == 3
 
 
 def test_a_tls_run_stores_nmap_and_testssl_findings(session, engagement):

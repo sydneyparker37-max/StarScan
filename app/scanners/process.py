@@ -33,6 +33,8 @@ import time
 from dataclasses import dataclass
 from typing import Callable
 
+from app.ratelimit import EngagementLimiter, LimiterAborted, LimiterTimeout
+
 logger = logging.getLogger(__name__)
 
 # Nothing in the app's environment belongs in a scanner's environment except
@@ -105,6 +107,7 @@ def run_tool(
     cwd: str | None = None,
     should_abort: Callable[[], bool] | None = None,
     poll_interval: float = 1.0,
+    limiter: EngagementLimiter | None = None,
 ) -> ToolResult:
     """Execute ``argv`` and capture its output. Raises :class:`ScannerError`.
 
@@ -112,12 +115,53 @@ def run_tool(
     runs; a True answer kills the process group and raises :class:`ScannerAborted`.
     A probe that raises keeps the scan going: the switch lives in the database,
     and a transient read error must not be mistaken for an operator decision.
+
+    ``limiter`` is the engagement's ceiling. When it is present, the process
+    waits for both a scanner slot and a rate token before it starts, and the
+    slot is released however the tool ends. Waiting honours ``should_abort``:
+    a job parked behind a full slot still stops when the operator stops.
     """
 
     if not argv:
         raise ScannerFailed("Empty command line")
     args = [str(part) for part in argv]
 
+    if limiter is None:
+        return _run_tool_process(
+            args,
+            timeout=timeout,
+            max_output_bytes=max_output_bytes,
+            cwd=cwd,
+            should_abort=should_abort,
+            poll_interval=poll_interval,
+        )
+
+    try:
+        with limiter.slot(should_abort=should_abort):
+            limiter.acquire(should_abort=should_abort)
+            return _run_tool_process(
+                args,
+                timeout=timeout,
+                max_output_bytes=max_output_bytes,
+                cwd=cwd,
+                should_abort=should_abort,
+                poll_interval=poll_interval,
+            )
+    except LimiterAborted as exc:
+        raise ScannerAborted(str(exc)) from None
+    except LimiterTimeout as exc:
+        raise ScannerTimeout(str(exc)) from None
+
+
+def _run_tool_process(
+    args: list[str],
+    *,
+    timeout: float,
+    max_output_bytes: int,
+    cwd: str | None,
+    should_abort: Callable[[], bool] | None,
+    poll_interval: float,
+) -> ToolResult:
     try:
         process = subprocess.Popen(
             args,
