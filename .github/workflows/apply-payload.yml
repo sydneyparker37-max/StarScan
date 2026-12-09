@@ -15,7 +15,7 @@ jobs:
         run: |
           set -euo pipefail
           for part in $(ls .payload/part*.txt | sort); do
-            sed '1{/^starscan-chunk/d;}' "$part" >> /tmp/blob.b64
+            sed '1{/^# starscan-chunk/d;}' "$part" >> /tmp/blob.b64
             echo >> /tmp/blob.b64
           done
           base64 -d /tmp/blob.b64 | xz -d > /tmp/payload.patch
