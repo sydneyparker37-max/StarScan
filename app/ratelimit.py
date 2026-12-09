@@ -166,13 +166,13 @@ end
 local elapsed = math.max(0.0, now - stamp)
 tokens = math.min(capacity, tokens + elapsed * rate)
 local wait = 0.0
-if tokens < want then
+if tokens >= want then
+  tokens = tokens - want
+else
+  -- Keep the tokens already refilled: a waiter must not reset the clock and
+  -- throw away the refill the next waiter is about to count. Two waiters that
+  -- did that starved each other forever.
   wait = (want - tokens) / rate
-  tokens = want
-end
-tokens = tokens - want
-if tokens < 0.0 then
-  tokens = 0.0
 end
 redis.call('HSET', key, 'stamp', now, 'tokens', tokens)
 redis.call('EXPIRE', key, ttl)
